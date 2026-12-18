@@ -295,3 +295,31 @@ enum SidebarSection: Hashable, Identifiable {
         }
     }
 }
+
+struct OrpheusQuickAction: Identifiable {
+    let id: String
+    let title: String
+    let subtitle: String?
+    let systemImage: String
+    let isAccent: Bool
+    let isDisabled: Bool
+    let action: @MainActor () -> Void
+
+    init(
+        id: String,
+        title: String,
+        subtitle: String? = nil,
+        systemImage: String,
+        isAccent: Bool = false,
+        isDisabled: Bool = false,
+        action: @escaping @MainActor () -> Void
+    ) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.systemImage = systemImage
+        self.isAccent = isAccent
+        self.isDisabled = isDisabled
+        self.action = action
+    }
+}

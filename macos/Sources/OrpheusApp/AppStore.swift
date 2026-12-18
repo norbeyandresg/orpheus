@@ -25,6 +25,7 @@ final class AppStore {
     var errorMessage: String?
     var isLoading: Bool = false
     let player = AudioPlayer()
+    var quickActions: [OrpheusQuickAction] = []
     private var didScheduleAutoUpdate = false
     private var didFetchUpstreamInitial = false
     private var transferMonitorTask: Task<Void, Never>?

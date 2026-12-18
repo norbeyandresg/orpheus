@@ -158,12 +158,13 @@ struct OrpheusHeaderIconButton: View {
 struct OrpheusSearchField: View {
     @Binding var text: String
     let prompt: String
-    var width: CGFloat = 210
+    var width: CGFloat? = 210
+    var maxWidth: CGFloat? = nil
 
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 7) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(isFocused ? OrpheusTheme.cyan : .secondary)
@@ -185,9 +186,10 @@ struct OrpheusSearchField: View {
                 .help("Clear search")
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
         .frame(width: width)
+        .frame(maxWidth: maxWidth)
         .background(
             Capsule()
                 .fill(Color.white.opacity(isFocused ? 0.08 : 0.05))

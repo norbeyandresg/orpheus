@@ -130,6 +130,9 @@ struct LibraryView: View {
                 Text("Removes the .m3u8 files locally and keeps downloaded .mp3 files.")
             }
         }
+        .onAppear {
+            publishQuickActions()
+        }
         .onChange(of: blendsOnly) {
             browserTab = .local
             openedPlaylistName = nil
@@ -137,6 +140,7 @@ struct LibraryView: View {
             selectedUpstreamIDs.removeAll()
             searchText = ""
             trackFilter = ""
+            publishQuickActions()
         }
         .onChange(of: browserTab) {
             selectedPlaylistNames.removeAll()
@@ -145,21 +149,337 @@ struct LibraryView: View {
                 Task {
                     _ = await store.fetchUpstreamPlaylists()
                     upstreamLoading = false
+                    publishQuickActions()
                 }
             }
+            publishQuickActions()
+        }
+        .onChange(of: openedPlaylistName) {
+            publishQuickActions()
+        }
+        .onChange(of: selectedPlaylistNames) {
+            publishQuickActions()
+        }
+        .onChange(of: selectedUpstreamIDs) {
+            publishQuickActions()
+        }
+        .onChange(of: store.playlists.count) {
+            publishQuickActions()
+        }
+        .onChange(of: store.activeProgress == nil) {
+            publishQuickActions()
         }
     }
 
+    private func publishQuickActions() {
+        let busy = store.activeProgress != nil
+        var actions: [OrpheusQuickAction] = []
+
+        if let pl = openedPlaylist {
+            actions.append(
+                OrpheusQuickAction(
+                    id: "pl-play",
+                    title: "Play Playlist",
+                    subtitle: pl.name,
+                    systemImage: "play.fill",
+                    isDisabled: pl.downloadedCount == 0
+                ) {
+                    store.player.playPlaylist(pl, libraryPath: store.libraryPath, shuffle: false)
+                }
+            )
+            actions.append(
+                OrpheusQuickAction(
+                    id: "pl-shuffle",
+                    title: "Smart Shuffle",
+                    subtitle: "Artist-balanced shuffle",
+                    systemImage: "shuffle",
+                    isAccent: true,
+                    isDisabled: pl.downloadedCount == 0
+                ) {
+                    store.player.playPlaylist(pl, libraryPath: store.libraryPath, shuffle: true)
+                }
+            )
+            if pl.is_blend {
+                actions.append(
+                    OrpheusQuickAction(
+                        id: "pl-update-blend",
+                        title: "Update Blend",
+                        subtitle: "Regenerate from source playlists",
+                        systemImage: "arrow.triangle.2.circlepath",
+                        isDisabled: busy
+                    ) {
+                        Task { await store.updateBlend(name: pl.name) }
+                    }
+                )
+            } else {
+                actions.append(
+                    OrpheusQuickAction(
+                        id: "pl-download",
+                        title: "Download & Sync",
+                        subtitle: "Sync '\(pl.name)' from YouTube Music",
+                        systemImage: "arrow.down.circle",
+                        isDisabled: busy
+                    ) {
+                        Task { await store.runSync(all: false, titles: [pl.name]) }
+                    }
+                )
+                actions.append(
+                    OrpheusQuickAction(
+                        id: "pl-dedup",
+                        title: "Deduplicate Tracks…",
+                        subtitle: "Scan local & YT Music duplicates",
+                        systemImage: "scissors",
+                        isDisabled: busy
+                    ) {
+                        dedupTarget = DedupTarget(playlists: [pl.name])
+                    }
+                )
+            }
+        } else if !blendsOnly && browserTab == .upstream {
+            let filteredCount = store.upstreamPlaylists.filter {
+                let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return q.isEmpty || $0.title.lowercased().contains(q)
+            }.count
+            if !selectedUpstreamIDs.isEmpty {
+                let ids = Array(selectedUpstreamIDs)
+                actions.append(
+                    OrpheusQuickAction(
+                        id: "up-download-selected",
+                        title: "Download Selected (\(ids.count))",
+                        subtitle: "Sync checked YouTube Music playlists",
+                        systemImage: "arrow.down.circle.fill",
+                        isAccent: true,
+                        isDisabled: busy
+                    ) {
+                        selectedUpstreamIDs.removeAll()
+                        withAnimation(.snappy(duration: 0.18)) { browserTab = .local }
+                        Task { await store.runSync(all: false, ids: ids) }
+                    }
+                )
+            }
+            actions.append(
+                OrpheusQuickAction(
+                    id: "up-select-all",
+                    title: "Select All Upstream",
+                    subtitle: "\(filteredCount) playlist(s)",
+                    systemImage: "checkmark.circle",
+                    isDisabled: filteredCount == 0
+                ) {
+                    let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    let visible = store.upstreamPlaylists.filter { q.isEmpty || $0.title.lowercased().contains(q) }
+                    selectedUpstreamIDs = Set(visible.compactMap(\.playlistId))
+                }
+            )
+            if !selectedUpstreamIDs.isEmpty {
+                actions.append(
+                    OrpheusQuickAction(
+                        id: "up-clear",
+                        title: "Clear Selection",
+                        systemImage: "xmark.circle"
+                    ) {
+                        selectedUpstreamIDs.removeAll()
+                    }
+                )
+            }
+            actions.append(
+                OrpheusQuickAction(
+                    id: "up-full-sync",
+                    title: "Full Sync All Playlists",
+                    subtitle: "Download new tracks & update blends",
+                    systemImage: "arrow.triangle.2.circlepath.circle",
+                    isDisabled: busy
+                ) {
+                    confirmFullSync = true
+                }
+            )
+        } else if !selectedPlaylistNames.isEmpty {
+            let names = Array(selectedPlaylistNames)
+            let count = names.count
+            let selectedPlayable = basePlaylists.filter {
+                selectedPlaylistNames.contains($0.name) && $0.downloadedCount > 0
+            }
+            actions.append(
+                OrpheusQuickAction(
+                    id: "sel-shuffle",
+                    title: "Smart Shuffle (\(count))",
+                    subtitle: "Play downloaded tracks from selection",
+                    systemImage: "shuffle",
+                    isAccent: true,
+                    isDisabled: selectedPlayable.isEmpty
+                ) {
+                    store.player.playPlaylists(
+                        selectedPlayable,
+                        libraryPath: store.libraryPath,
+                        shuffle: true,
+                        label: selectedPlayable.count == 1 ? selectedPlayable[0].name : "\(selectedPlayable.count) Selected Playlists"
+                    )
+                }
+            )
+            if blendsOnly {
+                actions.append(
+                    OrpheusQuickAction(
+                        id: "sel-update-blends",
+                        title: "Update Blends (\(count))",
+                        systemImage: "arrow.triangle.2.circlepath",
+                        isDisabled: busy
+                    ) {
+                        selectedPlaylistNames.removeAll()
+                        Task {
+                            for n in names { await store.updateBlend(name: n) }
+                        }
+                    }
+                )
+            } else {
+                actions.append(
+                    OrpheusQuickAction(
+                        id: "sel-download",
+                        title: "Download Selected (\(count))",
+                        systemImage: "arrow.down.circle.fill",
+                        isDisabled: busy
+                    ) {
+                        selectedPlaylistNames.removeAll()
+                        Task { await store.runSync(all: false, titles: names) }
+                    }
+                )
+                actions.append(
+                    OrpheusQuickAction(
+                        id: "sel-dedup",
+                        title: "Deduplicate Selected…",
+                        systemImage: "scissors",
+                        isDisabled: busy
+                    ) {
+                        selectedPlaylistNames.removeAll()
+                        dedupTarget = DedupTarget(playlists: names)
+                    }
+                )
+            }
+            actions.append(
+                OrpheusQuickAction(
+                    id: "sel-clear",
+                    title: "Clear Selection",
+                    systemImage: "xmark.circle"
+                ) {
+                    selectedPlaylistNames.removeAll()
+                }
+            )
+        } else if blendsOnly {
+            actions.append(
+                OrpheusQuickAction(
+                    id: "blends-new",
+                    title: "New Blend…",
+                    subtitle: "Mix 2+ local playlists",
+                    systemImage: "plus",
+                    isAccent: true,
+                    isDisabled: store.standardPlaylists.count < 2 || busy
+                ) {
+                    showingBlendSheet = true
+                }
+            )
+            actions.append(
+                OrpheusQuickAction(
+                    id: "blends-shuffle",
+                    title: "Smart Shuffle All Blends",
+                    systemImage: "shuffle",
+                    isDisabled: basePlaylists.allSatisfy { $0.downloadedCount == 0 }
+                ) {
+                    store.player.playPlaylists(
+                        basePlaylists.filter { $0.downloadedCount > 0 },
+                        libraryPath: store.libraryPath,
+                        shuffle: true,
+                        label: "All Blends"
+                    )
+                }
+            )
+        } else {
+            actions.append(
+                OrpheusQuickAction(
+                    id: "lib-shuffle",
+                    title: "Smart Shuffle Library",
+                    subtitle: "Artist-balanced shuffle across all tracks",
+                    systemImage: "shuffle",
+                    isAccent: true,
+                    isDisabled: basePlaylists.allSatisfy { $0.downloadedCount == 0 }
+                ) {
+                    store.player.playPlaylists(
+                        basePlaylists.filter { $0.downloadedCount > 0 },
+                        libraryPath: store.libraryPath,
+                        shuffle: true,
+                        label: "Library Mix"
+                    )
+                }
+            )
+            actions.append(
+                OrpheusQuickAction(
+                    id: "lib-dedup",
+                    title: "Deduplicate Playlists…",
+                    subtitle: "Scan local & YT Music duplicates",
+                    systemImage: "scissors",
+                    isDisabled: basePlaylists.isEmpty || busy
+                ) {
+                    dedupTarget = DedupTarget(playlists: nil)
+                }
+            )
+            actions.append(
+                OrpheusQuickAction(
+                    id: "lib-browse-ytm",
+                    title: "Browse YouTube Music",
+                    subtitle: "Select upstream playlists to download",
+                    systemImage: "arrow.down.circle",
+                    isDisabled: busy
+                ) {
+                    withAnimation(.snappy(duration: 0.16)) { browserTab = .upstream }
+                }
+            )
+            actions.append(
+                OrpheusQuickAction(
+                    id: "lib-full-sync",
+                    title: "Full Sync All Playlists",
+                    subtitle: "Download new tracks & update blends",
+                    systemImage: "arrow.triangle.2.circlepath.circle",
+                    isDisabled: busy
+                ) {
+                    confirmFullSync = true
+                }
+            )
+        }
+
+        actions.append(
+            OrpheusQuickAction(
+                id: "lib-refresh",
+                title: "Refresh",
+                subtitle: "Reload playlists, upstream & devices (⌘R)",
+                systemImage: "arrow.clockwise",
+                isDisabled: store.isLoading || busy
+            ) {
+                if !blendsOnly && browserTab == .upstream {
+                    upstreamLoading = true
+                    Task {
+                        _ = await store.fetchUpstreamPlaylists()
+                        upstreamLoading = false
+                    }
+                } else {
+                    Task { await store.refreshState(includeUpstream: true) }
+                }
+            }
+        )
+
+        store.quickActions = actions
+    }
+
     private var libraryHeader: some View {
-        OrpheusPageHeader(
-            openedPlaylist?.name ?? (blendsOnly ? "Blends" : "Library"),
-            subtitle: openedPlaylist == nil
-                ? (!blendsOnly && browserTab == .upstream
-                    ? "\(store.upstreamPlaylists.count) upstream playlist(s)"
-                    : "\(basePlaylists.count) " + (blendsOnly ? "blend(s)" : "playlist(s)"))
-                : nil,
-            leading: {
-                if openedPlaylist != nil {
+        ZStack {
+            OrpheusSearchField(
+                text: openedPlaylist == nil ? $searchText : $trackFilter,
+                prompt: openedPlaylist == nil
+                    ? (blendsOnly ? "Search blends" : (browserTab == .upstream ? "Search YouTube Music playlists" : "Search playlists"))
+                    : "Search tracks in \(openedPlaylist?.name ?? "")",
+                width: nil,
+                maxWidth: 380
+            )
+            .padding(.horizontal, 195)
+
+            HStack(spacing: 10) {
+                if let pl = openedPlaylist {
                     OrpheusHeaderIconButton(
                         systemImage: "chevron.left",
                         helpText: "Back to playlists grid"
@@ -167,6 +487,67 @@ struct LibraryView: View {
                         searchText = ""
                         trackFilter = ""
                         openedPlaylistName = nil
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(pl.name)
+                            .font(.callout.weight(.semibold))
+                            .lineLimit(1)
+                        Text("\(pl.tracks.count) tracks")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        let infoText = !blendsOnly && browserTab == .upstream
+                            ? "\(store.upstreamPlaylists.count) upstream"
+                            : "\(basePlaylists.count) " + (blendsOnly ? (basePlaylists.count == 1 ? "blend" : "blends") : (basePlaylists.count == 1 ? "playlist" : "playlists"))
+                        Text(infoText)
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .fixedSize()
+
+                        if !selectedPlaylistNames.isEmpty {
+                            Button {
+                                selectedPlaylistNames.removeAll()
+                            } label: {
+                                Label("\(selectedPlaylistNames.count) selected", systemImage: "xmark.circle.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(OrpheusTheme.cyan)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(OrpheusTheme.cyan.opacity(0.12), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Clear selected playlists")
+                        } else if !blendsOnly && browserTab == .upstream && !selectedUpstreamIDs.isEmpty {
+                            Text("· \(selectedUpstreamIDs.count) selected")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(OrpheusTheme.cyan)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+
+                Spacer(minLength: 12)
+
+                if let pl = openedPlaylist {
+                    HStack(spacing: 6) {
+                        OrpheusHeaderIconButton(
+                            systemImage: "play.fill",
+                            helpText: "Play '\(pl.name)'",
+                            isDisabled: pl.downloadedCount == 0
+                        ) {
+                            store.player.playPlaylist(pl, libraryPath: store.libraryPath, shuffle: false)
+                        }
+                        OrpheusHeaderIconButton(
+                            systemImage: "shuffle",
+                            helpText: "Smart Shuffle '\(pl.name)'",
+                            isDisabled: pl.downloadedCount == 0,
+                            isAccent: true
+                        ) {
+                            store.player.playPlaylist(pl, libraryPath: store.libraryPath, shuffle: true)
+                        }
                     }
                 } else if !blendsOnly {
                     HStack(spacing: 2) {
@@ -195,209 +576,26 @@ struct LibraryView: View {
                     .padding(3)
                     .background(Color.white.opacity(0.06), in: Capsule())
                     .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75))
-                }
-            },
-            actions: {
-                OrpheusSearchField(
-                    text: openedPlaylist == nil ? $searchText : $trackFilter,
-                    prompt: openedPlaylist == nil
-                        ? (blendsOnly ? "Filter blends" : (browserTab == .upstream ? "Filter YouTube Music playlists" : "Filter playlists"))
-                        : "Filter tracks"
-                )
-
-                OrpheusHeaderIconButton(
-                    systemImage: "arrow.clockwise",
-                    helpText: "Refresh local playlists, upstream counts, and devices (⌘R)",
-                    isDisabled: store.isLoading || store.activeProgress != nil
-                ) {
-                    if !blendsOnly && browserTab == .upstream {
-                        upstreamLoading = true
-                        Task {
-                            _ = await store.fetchUpstreamPlaylists()
-                            upstreamLoading = false
-                        }
-                    } else {
-                        Task { await store.refreshState(includeUpstream: true) }
-                    }
-                }
-
-                if let pl = openedPlaylist {
-                    OrpheusHeaderIconButton(
-                        systemImage: "play.fill",
-                        helpText: "Play '\(pl.name)'",
-                        isDisabled: pl.downloadedCount == 0
-                    ) {
-                        store.player.playPlaylist(pl, libraryPath: store.libraryPath, shuffle: false)
-                    }
-
-                    OrpheusHeaderIconButton(
-                        systemImage: "shuffle",
-                        helpText: "Smart Shuffle '\(pl.name)' (artist-balanced)",
-                        isDisabled: pl.downloadedCount == 0,
-                        isAccent: true
-                    ) {
-                        store.player.playPlaylist(pl, libraryPath: store.libraryPath, shuffle: true)
-                    }
-
-                    if pl.is_blend {
-                        OrpheusHeaderIconButton(
-                            systemImage: "arrow.triangle.2.circlepath",
-                            helpText: "Regenerate '\(pl.name)' from its source playlists",
-                            isDisabled: store.activeProgress != nil,
-                            isAccent: true
-                        ) {
-                            Task { await store.updateBlend(name: pl.name) }
-                        }
-                    } else {
-                        OrpheusHeaderIconButton(
-                            systemImage: "arrow.down.circle",
-                            helpText: "Download & sync '\(pl.name)' from YouTube Music",
-                            isDisabled: store.activeProgress != nil,
-                            isAccent: true
-                        ) {
-                            Task { await store.runSync(all: false, titles: [pl.name]) }
-                        }
-                    }
-                } else if !selectedPlaylistNames.isEmpty {
-                    let count = selectedPlaylistNames.count
-                    Button {
-                        selectedPlaylistNames.removeAll()
-                    } label: {
-                        Label("Clear", systemImage: "xmark.circle")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .help("Clear selected playlists")
-
-                    let selectedPlayable = basePlaylists.filter {
-                        selectedPlaylistNames.contains($0.name) && $0.downloadedCount > 0
-                    }
-                    Button {
-                        store.player.playPlaylists(
-                            selectedPlayable,
-                            libraryPath: store.libraryPath,
-                            shuffle: true,
-                            label: selectedPlayable.count == 1 ? selectedPlayable[0].name : "\(selectedPlayable.count) Selected Playlists"
-                        )
-                    } label: {
-                        Label("Shuffle (\(count))", systemImage: "shuffle")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(selectedPlayable.isEmpty)
-                    .help("Smart shuffle downloaded tracks across selected playlists")
-
-                    if blendsOnly {
-                        Button {
-                            let names = Array(selectedPlaylistNames)
-                            selectedPlaylistNames.removeAll()
-                            Task {
-                                for n in names {
-                                    await store.updateBlend(name: n)
-                                }
-                            }
-                        } label: {
-                            Label("Update (\(count))", systemImage: "arrow.triangle.2.circlepath")
-                        }
-                        .buttonStyle(OrpheusPrimaryButtonStyle())
-                        .disabled(store.activeProgress != nil)
-                        .help("Regenerate the \(count) selected blend(s)")
-                    } else {
-                        Button {
-                            let names = Array(selectedPlaylistNames)
-                            selectedPlaylistNames.removeAll()
-                            dedupTarget = DedupTarget(playlists: names)
-                        } label: {
-                            Label("Deduplicate", systemImage: "scissors")
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .disabled(store.activeProgress != nil)
-                        .help("Remove duplicate tracks locally and on YouTube Music for selected playlists")
-
-                        Button {
-                            let names = Array(selectedPlaylistNames)
-                            selectedPlaylistNames.removeAll()
-                            Task { await store.runSync(all: false, titles: names) }
-                        } label: {
-                            Label("Download (\(count))", systemImage: "arrow.down.circle.fill")
-                        }
-                        .buttonStyle(OrpheusPrimaryButtonStyle())
-                        .disabled(store.activeProgress != nil)
-                        .help("Download & sync the \(count) selected playlist(s) from YouTube Music")
-                    }
-                } else if blendsOnly {
-                    OrpheusHeaderIconButton(
-                        systemImage: "shuffle",
-                        helpText: "Smart shuffle all downloaded blends",
-                        isDisabled: basePlaylists.allSatisfy { $0.downloadedCount == 0 }
-                    ) {
-                        store.player.playPlaylists(
-                            basePlaylists.filter { $0.downloadedCount > 0 },
-                            libraryPath: store.libraryPath,
-                            shuffle: true,
-                            label: "All Blends"
-                        )
-                    }
-
-                    OrpheusHeaderIconButton(
-                        systemImage: "plus",
-                        helpText: "Combine two or more local playlists into a blend",
-                        isDisabled: store.standardPlaylists.count < 2 || store.activeProgress != nil,
-                        isAccent: true
-                    ) {
-                        showingBlendSheet = true
-                    }
-                } else if !blendsOnly && browserTab == .upstream {
-                    OrpheusHeaderIconButton(
-                        systemImage: "arrow.triangle.2.circlepath.circle",
-                        helpText: "Sync all upstream playlists and update blends",
-                        isDisabled: store.activeProgress != nil
-                    ) {
-                        confirmFullSync = true
-                    }
                 } else {
-                    OrpheusHeaderIconButton(
-                        systemImage: "shuffle",
-                        helpText: "Smart shuffle all downloaded library tracks",
-                        isDisabled: basePlaylists.allSatisfy { $0.downloadedCount == 0 }
-                    ) {
-                        store.player.playPlaylists(
-                            basePlaylists.filter { $0.downloadedCount > 0 },
-                            libraryPath: store.libraryPath,
-                            shuffle: true,
-                            label: "Library Mix"
-                        )
+                    Button {
+                        showingBlendSheet = true
+                    } label: {
+                        Label("New Blend", systemImage: "plus")
+                            .font(.caption.weight(.semibold))
                     }
-
-                    OrpheusHeaderIconButton(
-                        systemImage: "scissors",
-                        helpText: "Scan & remove duplicate tracks locally and on YouTube Music",
-                        isDisabled: basePlaylists.isEmpty || store.activeProgress != nil
-                    ) {
-                        dedupTarget = DedupTarget(playlists: nil)
-                    }
-
-                    OrpheusHeaderIconButton(
-                        systemImage: "arrow.down.circle",
-                        helpText: "Browse YouTube Music playlists to select and download",
-                        isDisabled: store.activeProgress != nil
-                    ) {
-                        withAnimation(.snappy(duration: 0.16)) {
-                            browserTab = .upstream
-                        }
-                    }
-
-                    OrpheusHeaderIconButton(
-                        systemImage: "arrow.triangle.2.circlepath.circle",
-                        helpText: "Sync all upstream playlists and update blends",
-                        isDisabled: store.activeProgress != nil
-                    ) {
-                        confirmFullSync = true
-                    }
+                    .buttonStyle(OrpheusPrimaryButtonStyle())
+                    .disabled(store.standardPlaylists.count < 2 || store.activeProgress != nil)
+                    .help("Combine two or more local playlists into a blend")
                 }
             }
-        )
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 10)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Color.white.opacity(0.07))
+                .frame(height: 1)
+        }
     }
 
     private var playlistGridView: some View {

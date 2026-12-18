@@ -4,6 +4,8 @@ import SwiftUI
 struct ContentView: View {
     @Bindable var store: AppStore
     @State private var section: SidebarSection = .library
+    @State private var showingQuickActions = false
+    @State private var isFabHovered = false
 
     private let sections: [SidebarSection] = [
         .library,
@@ -60,24 +62,32 @@ struct ContentView: View {
                         MiniPlayerBar(player: store.player, store: store)
                     }
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 78)
                 .padding(.bottom, 14)
                 .padding(.top, 4)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            orpheusFloatingButton
+                .padding(.trailing, 20)
+                .padding(.bottom, 14)
+        }
+        .onChange(of: section) {
+            showingQuickActions = false
+            if section != .library && section != .blends {
+                store.quickActions = []
             }
         }
     }
 
     private var integratedTopHeader: some View {
         HStack(spacing: 12) {
-            HStack(spacing: 8) {
-                dockBrandIcon
-                Text("Orpheus")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            .padding(.leading, 82)
+            Text("Orpheus")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.leading, 82)
 
             Spacer(minLength: 12)
 
@@ -142,23 +152,152 @@ struct ContentView: View {
         }
     }
 
-    private var dockBrandIcon: some View {
-        Group {
-            if let url = Bundle.main.url(forResource: "logo", withExtension: "png"),
-               let img = NSImage(contentsOf: url) {
-                Image(nsImage: img)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: 24, height: 24)
-                    .shadow(color: OrpheusTheme.cyan.opacity(0.25), radius: 6)
-            } else {
-                Image(systemName: "music.quarternote.3")
-                    .font(.body)
-                    .foregroundStyle(OrpheusTheme.brandGradient)
-                    .frame(width: 24, height: 24)
+    private var orpheusFloatingButton: some View {
+        Button {
+            showingQuickActions.toggle()
+        } label: {
+            ZStack {
+                Circle()
+                    .fill(.ultraThinMaterial)
+                Circle()
+                    .fill(OrpheusTheme.obsidian.opacity(0.65))
+                if let url = Bundle.main.url(forResource: "logo", withExtension: "png"),
+                   let img = NSImage(contentsOf: url) {
+                    Image(nsImage: img)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: 28, height: 28)
+                } else {
+                    Image(systemName: "music.quarternote.3")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(OrpheusTheme.brandGradient)
+                }
+            }
+            .frame(width: 46, height: 46)
+            .overlay(
+                Circle()
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                OrpheusTheme.emerald.opacity(showingQuickActions || isFabHovered ? 0.65 : 0.35),
+                                OrpheusTheme.cyan.opacity(showingQuickActions || isFabHovered ? 0.65 : 0.35),
+                                Color.white.opacity(0.10),
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1.0
+                    )
+            )
+            .shadow(color: OrpheusTheme.cyan.opacity(isFabHovered ? 0.28 : 0.14), radius: 14, y: 4)
+            .scaleEffect(isFabHovered ? 1.06 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.72), value: isFabHovered)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isFabHovered = hovering
+        }
+        .help("Orpheus Actions & Quick Menu")
+        .popover(isPresented: $showingQuickActions, arrowEdge: .top) {
+            quickActionsPopover
+        }
+    }
+
+    private var quickActionsPopover: some View {
+        let items = effectiveQuickActions
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Orpheus Actions")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if store.activeProgress != nil {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 4)
+            .padding(.bottom, 4)
+
+            Divider().opacity(0.6)
+
+            ForEach(items) { item in
+                Button {
+                    showingQuickActions = false
+                    item.action()
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: item.systemImage)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(
+                                item.isAccent
+                                    ? AnyShapeStyle(OrpheusTheme.brandGradient)
+                                    : AnyShapeStyle(Color.primary.opacity(0.85))
+                            )
+                            .frame(width: 22)
+
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.title)
+                                .font(.callout.weight(.medium))
+                                .foregroundStyle(.primary)
+                            if let subtitle = item.subtitle, !subtitle.isEmpty {
+                                Text(subtitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        Spacer(minLength: 10)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(item.isAccent ? OrpheusTheme.cyan.opacity(0.10) : Color.white.opacity(0.04))
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(item.isDisabled)
+                .opacity(item.isDisabled ? 0.45 : 1.0)
             }
         }
-        .help("Orpheus — \(store.statusMessage)")
+        .padding(10)
+        .frame(minWidth: 250, maxWidth: 290)
+    }
+
+    private var effectiveQuickActions: [OrpheusQuickAction] {
+        if !store.quickActions.isEmpty {
+            return store.quickActions
+        }
+        let playable = store.playlists.filter { $0.downloadedCount > 0 }
+        return [
+            OrpheusQuickAction(
+                id: "global-refresh",
+                title: "Refresh Everything",
+                subtitle: "Reload playlists, devices & counts (⌘R)",
+                systemImage: "arrow.clockwise",
+                isDisabled: store.isLoading || store.activeProgress != nil
+            ) {
+                Task { await store.refreshState(includeUpstream: true) }
+            },
+            OrpheusQuickAction(
+                id: "global-shuffle",
+                title: "Smart Shuffle Library",
+                subtitle: playable.isEmpty ? "No downloaded tracks yet" : "\(playable.count) playlist(s)",
+                systemImage: "shuffle",
+                isAccent: true,
+                isDisabled: playable.isEmpty
+            ) {
+                store.player.playPlaylists(
+                    playable,
+                    libraryPath: store.libraryPath,
+                    shuffle: true,
+                    label: "Library Mix"
+                )
+            },
+        ]
     }
 
     private func badgeCount(for item: SidebarSection) -> Int {
