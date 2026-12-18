@@ -37,7 +37,7 @@ struct OrpheusApp: App {
                     store.player.togglePlayPause()
                 }
                 .keyboardShortcut("\\", modifiers: .command)
-                .disabled(store.player.queue.isEmpty)
+                .disabled(store.player.queue.isEmpty && store.playlists.allSatisfy { $0.downloadedCount == 0 })
 
                 Button("Next Track") {
                     store.player.nextTrack()

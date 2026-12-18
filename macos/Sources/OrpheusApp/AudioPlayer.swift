@@ -41,6 +41,8 @@ final class AudioPlayer {
     private var timeObserverToken: Any?
     private var endObserver: NSObjectProtocol?
     private var mediaKeyMonitor: Any?
+    private var lastRemoteCommandUptime: TimeInterval = 0
+    private var lastSystemMediaKeyUptime: TimeInterval = 0
     private var isSeeking = false
     private var activeLibraryPath: String = ""
     private var remoteCommandsConfigured = false
@@ -81,7 +83,7 @@ final class AudioPlayer {
         applyAudioVolume()
         setupTimeObserver()
         setupRemoteCommands()
-        mediaKeyMonitor = Self.installMediaKeyMonitor(owner: self)
+        mediaKeyMonitor = Self.installInputMonitor(owner: self)
     }
 
     // MARK: - Starting Playback
@@ -578,9 +580,56 @@ final class AudioPlayer {
 
     // MARK: - Nonisolated ObjC Callback Bridges (avoids Swift 6 MainActor queue assertions on XPC/AVFoundation queues)
 
-    private nonisolated static func installMediaKeyMonitor(owner: AudioPlayer) -> Any? {
-        NSEvent.addLocalMonitorForEvents(matching: .systemDefined) { [weak owner] event in
-            guard event.subtype.rawValue == 8 else { return event }
+    private func handleSystemMediaKey(_ keyCode: Int) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastRemoteCommandUptime < 0.12 {
+            return
+        }
+        lastSystemMediaKeyUptime = now
+        switch keyCode {
+        case 16: // NX_KEYTYPE_PLAY
+            togglePlayPause()
+        case 17, 19: // NX_KEYTYPE_NEXT, NX_KEYTYPE_FAST
+            nextTrack()
+        case 18, 20: // NX_KEYTYPE_PREVIOUS, NX_KEYTYPE_REWIND
+            previousTrack()
+        default:
+            break
+        }
+    }
+
+    private func shouldIgnoreRemoteCommandDueToRecentSystemKey() -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastSystemMediaKeyUptime < 0.12 {
+            return true
+        }
+        lastRemoteCommandUptime = now
+        return false
+    }
+
+    private nonisolated static func installInputMonitor(owner: AudioPlayer) -> Any? {
+        NSEvent.addLocalMonitorForEvents(matching: [.systemDefined, .keyDown]) { [weak owner] event in
+            if event.type == .keyDown {
+                // Spacebar (keyCode 49) toggles play/pause unless focus is inside a text input or button.
+                let unsupportedMods: NSEvent.ModifierFlags = [.command, .control, .option, .shift, .function]
+                guard event.keyCode == 49,
+                      !event.isARepeat,
+                      event.modifierFlags.intersection(unsupportedMods).isEmpty
+                else {
+                    return event
+                }
+                let shouldPassThrough = MainActor.assumeIsolated {
+                    if let responder = NSApp.keyWindow?.firstResponder,
+                       responder is NSText || responder is NSTextField || responder is NSButton {
+                        return true
+                    }
+                    owner?.togglePlayPause()
+                    return false
+                }
+                return shouldPassThrough ? event : nil
+            }
+
+            guard event.type == .systemDefined, event.subtype.rawValue == 8 else { return event }
             let data1 = event.data1
             let keyCode = (data1 & 0xFFFF0000) >> 16
             let keyFlags = data1 & 0x0000FFFF
@@ -590,14 +639,8 @@ final class AudioPlayer {
             guard keyState == 0xA && !isRepeat else { return event }
 
             switch keyCode {
-            case 16: // NX_KEYTYPE_PLAY
-                Task { @MainActor [weak owner] in owner?.togglePlayPause() }
-                return nil
-            case 17, 19: // NX_KEYTYPE_NEXT, NX_KEYTYPE_FAST
-                Task { @MainActor [weak owner] in owner?.nextTrack() }
-                return nil
-            case 18, 20: // NX_KEYTYPE_PREVIOUS, NX_KEYTYPE_REWIND
-                Task { @MainActor [weak owner] in owner?.previousTrack() }
+            case 16, 17, 18, 19, 20:
+                Task { @MainActor [weak owner] in owner?.handleSystemMediaKey(keyCode) }
                 return nil
             default:
                 return event
@@ -698,7 +741,9 @@ final class AudioPlayer {
         center.playCommand.isEnabled = true
         center.playCommand.addTarget { [weak owner] _ in
             Task { @MainActor [weak owner] in
-                guard let owner, !owner.isPlaying else { return }
+                guard let owner, !owner.shouldIgnoreRemoteCommandDueToRecentSystemKey(), !owner.isPlaying else {
+                    return
+                }
                 owner.togglePlayPause()
             }
             return .success
@@ -707,7 +752,9 @@ final class AudioPlayer {
         center.pauseCommand.isEnabled = true
         center.pauseCommand.addTarget { [weak owner] _ in
             Task { @MainActor [weak owner] in
-                guard let owner, owner.isPlaying else { return }
+                guard let owner, !owner.shouldIgnoreRemoteCommandDueToRecentSystemKey(), owner.isPlaying else {
+                    return
+                }
                 owner.togglePlayPause()
             }
             return .success
@@ -716,7 +763,8 @@ final class AudioPlayer {
         center.togglePlayPauseCommand.isEnabled = true
         center.togglePlayPauseCommand.addTarget { [weak owner] _ in
             Task { @MainActor [weak owner] in
-                owner?.togglePlayPause()
+                guard let owner, !owner.shouldIgnoreRemoteCommandDueToRecentSystemKey() else { return }
+                owner.togglePlayPause()
             }
             return .success
         }
@@ -724,7 +772,8 @@ final class AudioPlayer {
         center.nextTrackCommand.isEnabled = true
         center.nextTrackCommand.addTarget { [weak owner] _ in
             Task { @MainActor [weak owner] in
-                owner?.nextTrack()
+                guard let owner, !owner.shouldIgnoreRemoteCommandDueToRecentSystemKey() else { return }
+                owner.nextTrack()
             }
             return .success
         }
@@ -732,7 +781,8 @@ final class AudioPlayer {
         center.previousTrackCommand.isEnabled = true
         center.previousTrackCommand.addTarget { [weak owner] _ in
             Task { @MainActor [weak owner] in
-                owner?.previousTrack()
+                guard let owner, !owner.shouldIgnoreRemoteCommandDueToRecentSystemKey() else { return }
+                owner.previousTrack()
             }
             return .success
         }
