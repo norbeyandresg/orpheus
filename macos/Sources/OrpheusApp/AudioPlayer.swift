@@ -317,12 +317,7 @@ final class AudioPlayer {
         isSeeking = true
         currentTime = clamped
         let target = CMTime(seconds: clamped, preferredTimescale: 600)
-        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.isSeeking = false
-                self?.updateNowPlayingInfo()
-            }
-        }
+        Self.seekPlayer(player, to: target, owner: self)
     }
 
     func stop() {
@@ -468,15 +463,7 @@ final class AudioPlayer {
         player.replaceCurrentItem(with: item)
         applyAudioVolume()
 
-        endObserver = NotificationCenter.default.addObserver(
-            forName: .AVPlayerItemDidPlayToEndTime,
-            object: item,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.nextTrack(userInitiated: false)
-            }
-        }
+        endObserver = Self.observeEndOfPlayback(for: item, owner: self)
 
         player.play()
         isPlaying = true
@@ -512,24 +499,7 @@ final class AudioPlayer {
     }
 
     private func setupTimeObserver() {
-        let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
-        timeObserverToken = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
-            Task { @MainActor [weak self] in
-                guard let self, !self.isSeeking else { return }
-                let secs = time.seconds
-                if secs.isFinite && secs >= 0 {
-                    self.currentTime = secs
-                }
-                if let itemDur = self.player.currentItem?.duration,
-                   itemDur.isNumeric && itemDur.seconds > 0 {
-                    self.duration = itemDur.seconds
-                }
-                let rateIsPlaying = self.player.timeControlStatus == .playing
-                if self.player.currentItem != nil && self.isPlaying != rateIsPlaying && !self.isSeeking {
-                    self.isPlaying = rateIsPlaying
-                }
-            }
-        }
+        timeObserverToken = Self.addTimeObserver(to: player, owner: self)
     }
 
     private func removeEndObserver() {
@@ -542,61 +512,7 @@ final class AudioPlayer {
     private func setupRemoteCommands() {
         guard !remoteCommandsConfigured else { return }
         remoteCommandsConfigured = true
-        let center = MPRemoteCommandCenter.shared()
-
-        center.playCommand.isEnabled = true
-        center.playCommand.addTarget { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, !self.isPlaying else { return }
-                self.togglePlayPause()
-            }
-            return .success
-        }
-
-        center.pauseCommand.isEnabled = true
-        center.pauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.isPlaying else { return }
-                self.togglePlayPause()
-            }
-            return .success
-        }
-
-        center.togglePlayPauseCommand.isEnabled = true
-        center.togglePlayPauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.togglePlayPause()
-            }
-            return .success
-        }
-
-        center.nextTrackCommand.isEnabled = true
-        center.nextTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.nextTrack()
-            }
-            return .success
-        }
-
-        center.previousTrackCommand.isEnabled = true
-        center.previousTrackCommand.addTarget { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.previousTrack()
-            }
-            return .success
-        }
-
-        center.changePlaybackPositionCommand.isEnabled = true
-        center.changePlaybackPositionCommand.addTarget { [weak self] event in
-            guard let posEvent = event as? MPChangePlaybackPositionCommandEvent else {
-                return .commandFailed
-            }
-            let target = posEvent.positionTime
-            Task { @MainActor [weak self] in
-                self?.seek(to: target)
-            }
-            return .success
-        }
+        Self.configureRemoteCommands(on: MPRemoteCommandCenter.shared(), owner: self)
     }
 
     private func updateNowPlayingInfo() {
@@ -614,9 +530,128 @@ final class AudioPlayer {
         ]
         if let art = currentArtwork {
             let box = CachedArtwork(image: art)
-            let artwork = MPMediaItemArtwork(boundsSize: art.size) { _ in box.image }
-            info[MPMediaItemPropertyArtwork] = artwork
+            info[MPMediaItemPropertyArtwork] = Self.makeMediaArtwork(size: art.size, box: box)
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    // MARK: - Nonisolated ObjC Callback Bridges (avoids Swift 6 MainActor queue assertions on XPC/AVFoundation queues)
+
+    private nonisolated static func makeMediaArtwork(
+        size: CGSize,
+        box: CachedArtwork
+    ) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: size) { _ in box.image }
+    }
+
+    private nonisolated static func seekPlayer(
+        _ avPlayer: AVPlayer,
+        to target: CMTime,
+        owner: AudioPlayer
+    ) {
+        avPlayer.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak owner] _ in
+            Task { @MainActor [weak owner] in
+                owner?.isSeeking = false
+                owner?.updateNowPlayingInfo()
+            }
+        }
+    }
+
+    private nonisolated static func observeEndOfPlayback(
+        for item: AVPlayerItem,
+        owner: AudioPlayer
+    ) -> NSObjectProtocol {
+        NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak owner] _ in
+            Task { @MainActor [weak owner] in
+                owner?.nextTrack(userInitiated: false)
+            }
+        }
+    }
+
+    private nonisolated static func addTimeObserver(
+        to avPlayer: AVPlayer,
+        owner: AudioPlayer
+    ) -> Any {
+        let interval = CMTime(seconds: 0.25, preferredTimescale: 600)
+        return avPlayer.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak owner] time in
+            Task { @MainActor [weak owner] in
+                guard let owner, !owner.isSeeking else { return }
+                let secs = time.seconds
+                if secs.isFinite && secs >= 0 {
+                    owner.currentTime = secs
+                }
+                if let itemDur = owner.player.currentItem?.duration,
+                   itemDur.isNumeric && itemDur.seconds > 0 {
+                    owner.duration = itemDur.seconds
+                }
+                let rateIsPlaying = owner.player.timeControlStatus == .playing
+                if owner.player.currentItem != nil && owner.isPlaying != rateIsPlaying && !owner.isSeeking {
+                    owner.isPlaying = rateIsPlaying
+                }
+            }
+        }
+    }
+
+    private nonisolated static func configureRemoteCommands(
+        on center: MPRemoteCommandCenter,
+        owner: AudioPlayer
+    ) {
+        center.playCommand.isEnabled = true
+        center.playCommand.addTarget { [weak owner] _ in
+            Task { @MainActor [weak owner] in
+                guard let owner, !owner.isPlaying else { return }
+                owner.togglePlayPause()
+            }
+            return .success
+        }
+
+        center.pauseCommand.isEnabled = true
+        center.pauseCommand.addTarget { [weak owner] _ in
+            Task { @MainActor [weak owner] in
+                guard let owner, owner.isPlaying else { return }
+                owner.togglePlayPause()
+            }
+            return .success
+        }
+
+        center.togglePlayPauseCommand.isEnabled = true
+        center.togglePlayPauseCommand.addTarget { [weak owner] _ in
+            Task { @MainActor [weak owner] in
+                owner?.togglePlayPause()
+            }
+            return .success
+        }
+
+        center.nextTrackCommand.isEnabled = true
+        center.nextTrackCommand.addTarget { [weak owner] _ in
+            Task { @MainActor [weak owner] in
+                owner?.nextTrack()
+            }
+            return .success
+        }
+
+        center.previousTrackCommand.isEnabled = true
+        center.previousTrackCommand.addTarget { [weak owner] _ in
+            Task { @MainActor [weak owner] in
+                owner?.previousTrack()
+            }
+            return .success
+        }
+
+        center.changePlaybackPositionCommand.isEnabled = true
+        center.changePlaybackPositionCommand.addTarget { [weak owner] event in
+            guard let posEvent = event as? MPChangePlaybackPositionCommandEvent else {
+                return .commandFailed
+            }
+            let target = posEvent.positionTime
+            Task { @MainActor [weak owner] in
+                owner?.seek(to: target)
+            }
+            return .success
+        }
     }
 }
