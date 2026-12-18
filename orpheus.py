@@ -760,6 +760,13 @@ class Orpheus:
         if not force and last_checked and (now - last_checked) < min_interval_hours * 3600:
             return {"skipped": True, "reason": "recent", "updated": []}
 
+        if sys.version_info < (3, 11):
+            logger.warning(
+                "Python %d.%d detected; newer yt-dlp and yt-dlp-ejs releases require Python 3.11+.",
+                sys.version_info.major,
+                sys.version_info.minor,
+            )
+
         core_map = {p.lower().replace("_", "-"): p for p in CORE_PACKAGES}
         outdated_res = subprocess.run(
             [sys.executable, "-m", "pip", "list", "--outdated", "--format=json"],

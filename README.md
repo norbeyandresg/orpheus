@@ -29,7 +29,7 @@
 
 ## Setup
 
-Requires Python 3.10+, `ffmpeg`, and Swift 6+ / Xcode Command Line Tools (for the macOS app).
+Requires Python 3.11+, `ffmpeg`, and Swift 6+ / Xcode Command Line Tools (for the macOS app).
 
 ```bash
 git clone https://github.com/norbeyandresg/orpheus.git

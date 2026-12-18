@@ -1,5 +1,7 @@
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 import yaml
 from dotenv import load_dotenv
@@ -52,7 +54,11 @@ class BeetsPostProcessor(postprocessor.PostProcessor):
         try:
             # Run beets import
             # We use --quiet and --noincremental to ensure it doesn't prompt for input
-            beet_path = os.environ.get("BEETS_PATH", "beet")
+            beet_path = os.environ.get("BEETS_PATH") or "beet"
+            if beet_path == "beet" and shutil.which("beet") is None:
+                sibling_beet = os.path.join(os.path.dirname(sys.executable), "beet")
+                if os.path.exists(sibling_beet):
+                    beet_path = sibling_beet
             cmd = [
                 beet_path,
                 "-c",

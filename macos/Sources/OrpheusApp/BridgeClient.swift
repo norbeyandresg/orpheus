@@ -77,6 +77,27 @@ struct BridgeClient: Sendable {
                 proc.arguments = [script] + arguments
                 proc.currentDirectoryURL = URL(fileURLWithPath: repo)
 
+                // Finder/Dock launches inherit a minimal launchd PATH without Homebrew or the venv.
+                var env = ProcessInfo.processInfo.environment
+                let home = NSHomeDirectory()
+                let venvBin = (python as NSString).deletingLastPathComponent
+                let extraBins = [
+                    venvBin,
+                    "/opt/homebrew/bin",
+                    "/opt/homebrew/sbin",
+                    "/usr/local/bin",
+                    (home as NSString).appendingPathComponent(".local/bin"),
+                ]
+                let existingParts = (env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin")
+                    .split(separator: ":")
+                    .map(String.init)
+                var merged: [String] = []
+                for p in extraBins + existingParts where !p.isEmpty && !merged.contains(p) {
+                    merged.append(p)
+                }
+                env["PATH"] = merged.joined(separator: ":")
+                proc.environment = env
+
                 let stdoutPipe = Pipe()
                 let stderrPipe = Pipe()
                 proc.standardOutput = stdoutPipe
