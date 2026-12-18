@@ -532,23 +532,10 @@ struct LibraryView: View {
                 Spacer(minLength: 12)
 
                 if let pl = openedPlaylist {
-                    HStack(spacing: 6) {
-                        OrpheusHeaderIconButton(
-                            systemImage: "play.fill",
-                            helpText: "Play '\(pl.name)'",
-                            isDisabled: pl.downloadedCount == 0
-                        ) {
-                            store.player.playPlaylist(pl, libraryPath: store.libraryPath, shuffle: false)
-                        }
-                        OrpheusHeaderIconButton(
-                            systemImage: "shuffle",
-                            helpText: "Smart Shuffle '\(pl.name)'",
-                            isDisabled: pl.downloadedCount == 0,
-                            isAccent: true
-                        ) {
-                            store.player.playPlaylist(pl, libraryPath: store.libraryPath, shuffle: true)
-                        }
-                    }
+                    SyncStatusBadge(
+                        status: pl.syncStatus(upstreamCount: store.upstreamCount(for: pl.name)),
+                        compact: true
+                    )
                 } else if !blendsOnly {
                     HStack(spacing: 2) {
                         ForEach(LibraryBrowserTab.allCases, id: \.self) { tab in
@@ -735,13 +722,15 @@ private struct SyncStatusBadge: View {
                 Label(status.label, systemImage: symbolName)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(tint)
-                    .padding(.horizontal, 9)
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
                     .padding(.vertical, 4)
                     .background(tint.opacity(0.14), in: Capsule())
                     .overlay(
                         Capsule()
                             .strokeBorder(tint.opacity(0.30), lineWidth: 0.75)
                     )
+                    .fixedSize()
             }
         }
         .help(helpText)
@@ -939,231 +928,350 @@ private struct PlaylistDetailView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 20) {
+            HStack(alignment: .center, spacing: 22) {
                 PlaylistArtworkView(
                     playlist: playlist,
                     libraryPath: store.libraryPath,
-                    cornerRadius: 14
+                    cornerRadius: 16
                 )
-                .frame(width: 124, height: 124)
+                .frame(width: 132, height: 132)
+                .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
 
-                VStack(alignment: .leading, spacing: 6) {
-                    if playlist.is_blend {
-                        Text("BLEND")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 8) {
+                            Text(playlist.is_blend ? "BLEND" : "PLAYLIST")
+                                .font(.caption2.weight(.bold))
+                                .tracking(0.8)
+                                .foregroundStyle(playlist.is_blend ? OrpheusTheme.cyan : .secondary)
+
+                            SyncStatusBadge(
+                                status: playlist.syncStatus(upstreamCount: store.upstreamCount(for: playlist.name)),
+                                compact: false
+                            )
+                        }
+
+                        Text(playlist.name)
+                            .font(.title.weight(.bold))
+                            .lineLimit(2)
+
+                        let dur = playlist.formattedTotalDuration
+                        HStack(spacing: 6) {
+                            Text("\(playlist.tracks.count) tracks" + (dur.isEmpty ? "" : " · \(dur)"))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            if playlist.is_blend && !playlist.sources.isEmpty {
+                                Text("· \(playlist.sources.joined(separator: ", "))")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                            }
+                        }
                     }
-                    Text(playlist.name)
-                        .font(.title.weight(.bold))
-                        .lineLimit(2)
-                    let dur = playlist.formattedTotalDuration
-                    HStack(spacing: 10) {
-                        Text("\(playlist.tracks.count) tracks" + (dur.isEmpty ? "" : " · \(dur)"))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        SyncStatusBadge(
-                            status: playlist.syncStatus(upstreamCount: store.upstreamCount(for: playlist.name)),
-                            compact: false
+
+                    HStack(spacing: 8) {
+                        Button {
+                            store.player.playPlaylist(playlist, libraryPath: store.libraryPath, shuffle: false)
+                        } label: {
+                            Label("Play", systemImage: "play.fill")
+                        }
+                        .buttonStyle(OrpheusPrimaryButtonStyle())
+                        .fixedSize()
+                        .disabled(playlist.downloadedCount == 0)
+                        .help(
+                            playlist.downloadedCount == 0
+                                ? "No downloaded tracks in '\(playlist.name)' yet"
+                                : "Play '\(playlist.name)'"
                         )
-                    }
-                    if playlist.is_blend && !playlist.sources.isEmpty {
-                        Text("Sources: \(playlist.sources.joined(separator: ", "))")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
+
+                        Button {
+                            store.player.playPlaylist(playlist, libraryPath: store.libraryPath, shuffle: true)
+                        } label: {
+                            Label("Shuffle", systemImage: "shuffle")
+                        }
+                        .buttonStyle(.bordered)
+                        .fixedSize()
+                        .disabled(playlist.downloadedCount == 0)
+                        .help(
+                            playlist.downloadedCount == 0
+                                ? "No downloaded tracks in '\(playlist.name)' yet"
+                                : "Smart Shuffle '\(playlist.name)' (artist-balanced)"
+                        )
+
+                        if playlist.is_blend {
+                            Button {
+                                Task { await store.updateBlend(name: playlist.name) }
+                            } label: {
+                                Label("Update", systemImage: "arrow.triangle.2.circlepath")
+                            }
+                            .buttonStyle(.bordered)
+                            .fixedSize()
+                            .disabled(store.activeProgress != nil)
+                            .help("Regenerate '\(playlist.name)' from its source playlists")
+                        } else {
+                            Button {
+                                onDeduplicate()
+                            } label: {
+                                Label("Deduplicate", systemImage: "scissors")
+                            }
+                            .buttonStyle(.bordered)
+                            .fixedSize()
+                            .disabled(store.activeProgress != nil)
+                            .help("Remove duplicate tracks locally and on YouTube Music")
+
+                            Button {
+                                Task { await store.runSync(all: false, titles: [playlist.name]) }
+                            } label: {
+                                Label("Download", systemImage: "arrow.down.circle")
+                            }
+                            .buttonStyle(.bordered)
+                            .fixedSize()
+                            .disabled(store.activeProgress != nil)
+                            .help("Download & sync '\(playlist.name)' from YouTube Music")
+                        }
+
+                        Menu {
+                            Button("Back to Grid") { onBack() }
+                            Button("Remove Duplicates…") { onDeduplicate() }
+                            Divider()
+                            Button("Remove Playlist Files") { onRemove(false) }
+                            Button("Delete Audio & Playlist", role: .destructive) { onRemove(true) }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .font(.title3)
+                                .foregroundStyle(.secondary)
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("More playlist actions")
                     }
                 }
 
-                Spacer()
-
-                HStack(spacing: 8) {
-                    Button {
-                        store.player.playPlaylist(playlist, libraryPath: store.libraryPath, shuffle: false)
-                    } label: {
-                        Label("Play", systemImage: "play.fill")
-                    }
-                    .buttonStyle(OrpheusPrimaryButtonStyle())
-                    .disabled(playlist.downloadedCount == 0)
-                    .help(
-                        playlist.downloadedCount == 0
-                            ? "No downloaded tracks in '\(playlist.name)' yet"
-                            : "Play '\(playlist.name)'"
-                    )
-
-                    Button {
-                        store.player.playPlaylist(playlist, libraryPath: store.libraryPath, shuffle: true)
-                    } label: {
-                        Label("Shuffle", systemImage: "shuffle")
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(playlist.downloadedCount == 0)
-                    .help(
-                        playlist.downloadedCount == 0
-                            ? "No downloaded tracks in '\(playlist.name)' yet"
-                            : "Smart Shuffle '\(playlist.name)' (artist-balanced)"
-                    )
-                }
-
-                if playlist.is_blend {
-                    Button {
-                        Task { await store.updateBlend(name: playlist.name) }
-                    } label: {
-                        Label("Update", systemImage: "arrow.triangle.2.circlepath")
-                    }
-                    .disabled(store.activeProgress != nil)
-                    .help("Regenerate '\(playlist.name)' from its source playlists")
-                } else {
-                    Button {
-                        onDeduplicate()
-                    } label: {
-                        Label("Deduplicate", systemImage: "scissors")
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(store.activeProgress != nil)
-                    .help("Remove duplicate tracks locally and on YouTube Music")
-
-                    Button {
-                        Task { await store.runSync(all: false, titles: [playlist.name]) }
-                    } label: {
-                        Label("Download", systemImage: "arrow.down.circle")
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(store.activeProgress != nil)
-                    .help("Download & sync '\(playlist.name)' from YouTube Music")
-                }
-
-                Menu {
-                    Button("Back to Grid") { onBack() }
-                    Button("Remove Duplicates…") { onDeduplicate() }
-                    Divider()
-                    Button("Remove Playlist Files") { onRemove(false) }
-                    Button("Delete Audio & Playlist", role: .destructive) { onRemove(true) }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.title3)
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("Playlist actions")
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 18)
-            .overlay(alignment: .bottom) { Divider() }
+            .background(OrpheusTheme.obsidian.opacity(0.24))
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(Color.white.opacity(0.07))
+                    .frame(height: 1)
+            }
 
             if filteredIndexedTracks.isEmpty {
                 ContentUnavailableView.search(text: trackFilter)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(filteredIndexedTracks, id: \.offset) { _, track in
-                    let isPlayingThisTrack = track.videoId != nil && store.player.currentTrack?.videoId == track.videoId
-                    HStack(spacing: 12) {
-                        Button {
-                            if isPlayingThisTrack {
-                                store.player.togglePlayPause()
-                            } else {
-                                store.player.playPlaylist(
-                                    playlist,
-                                    libraryPath: store.libraryPath,
-                                    startingAtVideoId: track.videoId,
-                                    shuffle: false
-                                )
-                            }
-                        } label: {
-                            ZStack {
-                                TrackThumbnailView(
-                                    videoId: track.videoId,
-                                    libraryPath: store.libraryPath
-                                )
-                                if isPlayingThisTrack {
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                        .fill(Color.black.opacity(0.55))
-                                        .frame(width: 34, height: 34)
-                                    Image(systemName: store.player.isPlaying ? "waveform" : "play.fill")
-                                        .font(.system(size: 13, weight: .bold))
-                                        .foregroundStyle(OrpheusTheme.brandGradient)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!track.isSynced)
-                        .help(track.isSynced ? (isPlayingThisTrack ? "Play/Pause" : "Play from here") : "Not downloaded locally")
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(track.displayTitle)
-                                .font(.body.weight(isPlayingThisTrack ? .semibold : .regular))
-                                .foregroundStyle(isPlayingThisTrack ? AnyShapeStyle(OrpheusTheme.brandGradient) : AnyShapeStyle(.primary))
-                                .lineLimit(1)
-                            if let vid = track.videoId {
-                                Text(vid)
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(.tertiary)
-                            }
-                        }
-                        Spacer()
-                        Image(systemName: track.isSynced ? "checkmark.circle.fill" : "arrow.down.circle")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(track.isSynced ? OrpheusTheme.emerald : Color.orange)
-                            .help(
-                                track.isSynced
-                                    ? "Synced locally (\(track.videoId ?? "track").mp3 on disk)"
-                                    : "Not synced locally — audio missing from Library"
+                ScrollView {
+                    LazyVStack(spacing: 2) {
+                        ForEach(filteredIndexedTracks, id: \.offset) { offset, track in
+                            PlaylistTrackRow(
+                                store: store,
+                                playlist: playlist,
+                                trackNumber: offset + 1,
+                                track: track
                             )
-                        Text(track.formattedDuration)
-                            .font(.callout.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .frame(minWidth: 42, alignment: .trailing)
-                    }
-                    .padding(.vertical, 2)
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        guard track.isSynced else { return }
-                        store.player.playPlaylist(
-                            playlist,
-                            libraryPath: store.libraryPath,
-                            startingAtVideoId: track.videoId,
-                            shuffle: false
-                        )
-                    }
-                    .contextMenu {
-                        if track.isSynced {
-                            Button("Play Now") {
-                                store.player.playPlaylist(
-                                    playlist,
-                                    libraryPath: store.libraryPath,
-                                    startingAtVideoId: track.videoId,
-                                    shuffle: false
-                                )
-                            }
-                            Button("Play Next") {
-                                store.player.playNext(
-                                    track: track,
-                                    playlistName: playlist.name,
-                                    libraryPath: store.libraryPath
-                                )
-                            }
-                            Button("Add to Queue") {
-                                store.player.enqueue(
-                                    track: track,
-                                    playlistName: playlist.name,
-                                    libraryPath: store.libraryPath
-                                )
-                            }
-                            Divider()
-                        }
-                        if let vid = track.videoId {
-                            let fileURL = URL(fileURLWithPath: store.libraryPath)
-                                .appendingPathComponent("\(vid).mp3")
-                            Button("Reveal Audio in Finder") {
-                                NSWorkspace.shared.activateFileViewerSelecting([fileURL])
-                            }
-                            .disabled(!FileManager.default.fileExists(atPath: fileURL.path))
                         }
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .padding(.bottom, store.player.currentTrack != nil ? 86 : 16)
                 }
-                .listStyle(.inset)
-                .scrollContentBackground(.hidden)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}
+
+private struct PlaylistTrackRow: View {
+    @Bindable var store: AppStore
+    let playlist: LocalPlaylist
+    let trackNumber: Int
+    let track: TrackItem
+
+    @State private var isHovered = false
+    @State private var metadata: TrackMetadata?
+
+    private var isPlayingThisTrack: Bool {
+        track.videoId != nil && store.player.currentTrack?.videoId == track.videoId
+    }
+
+    private var subtitleText: String? {
+        if !track.isSynced {
+            return "Not downloaded locally"
+        }
+        let artist = metadata?.artist?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let album = metadata?.album?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !artist.isEmpty && !album.isEmpty {
+            return "\(artist) · \(album)"
+        }
+        if !artist.isEmpty { return artist }
+        if !album.isEmpty { return album }
+        return nil
+    }
+
+    private func toggleOrPlayTrack() {
+        guard track.isSynced else { return }
+        if isPlayingThisTrack {
+            store.player.togglePlayPause()
+        } else {
+            store.player.playPlaylist(
+                playlist,
+                libraryPath: store.libraryPath,
+                startingAtVideoId: track.videoId,
+                shuffle: false
+            )
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button(action: toggleOrPlayTrack) {
+                Group {
+                    if isPlayingThisTrack {
+                        Image(systemName: store.player.isPlaying ? "waveform" : "play.fill")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(OrpheusTheme.brandGradient)
+                    } else if isHovered && track.isSynced {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.primary)
+                    } else {
+                        Text("\(trackNumber)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .frame(width: 26, alignment: .center)
+            }
+            .buttonStyle(.plain)
+            .disabled(!track.isSynced)
+            .help(track.isSynced ? (isPlayingThisTrack ? "Play/Pause" : "Play from here") : "Not downloaded locally")
+
+            TrackThumbnailView(
+                videoId: track.videoId,
+                libraryPath: store.libraryPath
+            )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(track.displayTitle)
+                    .font(.body.weight(isPlayingThisTrack ? .semibold : .regular))
+                    .foregroundStyle(
+                        isPlayingThisTrack
+                            ? AnyShapeStyle(OrpheusTheme.brandGradient)
+                            : AnyShapeStyle(track.isSynced ? Color.primary : Color.secondary)
+                    )
+                    .lineLimit(1)
+
+                if let sub = subtitleText {
+                    Text(sub)
+                        .font(.caption)
+                        .foregroundStyle(track.isSynced ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.orange.opacity(0.85)))
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 10)
+
+            if isHovered && track.isSynced {
+                Button {
+                    store.player.playNext(
+                        track: track,
+                        playlistName: playlist.name,
+                        libraryPath: store.libraryPath
+                    )
+                } label: {
+                    Image(systemName: "text.insert")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .padding(5)
+                        .background(Color.white.opacity(0.06), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Play Next")
+            }
+
+            Image(systemName: track.isSynced ? "checkmark.circle.fill" : "arrow.down.circle")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(track.isSynced ? OrpheusTheme.emerald.opacity(0.85) : Color.orange)
+                .help(
+                    track.isSynced
+                        ? "Downloaded locally (\(track.videoId ?? "track").mp3)"
+                        : "Not downloaded locally"
+                )
+
+            Text(track.formattedDuration)
+                .font(.callout.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 42, alignment: .trailing)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(
+                    isPlayingThisTrack
+                        ? OrpheusTheme.cyan.opacity(0.11)
+                        : (isHovered ? Color.white.opacity(0.05) : .clear)
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(
+                    isPlayingThisTrack ? OrpheusTheme.cyan.opacity(0.28) : Color.clear,
+                    lineWidth: 0.75
+                )
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .onTapGesture(count: 2) {
+            toggleOrPlayTrack()
+        }
+        .task(id: track.videoId) {
+            guard track.isSynced, let vid = track.videoId, !vid.isEmpty else { return }
+            metadata = await ArtworkCache.shared.metadata(for: vid, libraryPath: store.libraryPath)
+        }
+        .contextMenu {
+            if track.isSynced {
+                Button("Play Now") {
+                    store.player.playPlaylist(
+                        playlist,
+                        libraryPath: store.libraryPath,
+                        startingAtVideoId: track.videoId,
+                        shuffle: false
+                    )
+                }
+                Button("Play Next") {
+                    store.player.playNext(
+                        track: track,
+                        playlistName: playlist.name,
+                        libraryPath: store.libraryPath
+                    )
+                }
+                Button("Add to Queue") {
+                    store.player.enqueue(
+                        track: track,
+                        playlistName: playlist.name,
+                        libraryPath: store.libraryPath
+                    )
+                }
+                Divider()
+            }
+            if let vid = track.videoId {
+                Button("Copy Video ID (\(vid))") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(vid, forType: .string)
+                }
+                let fileURL = URL(fileURLWithPath: store.libraryPath)
+                    .appendingPathComponent("\(vid).mp3")
+                Button("Reveal Audio in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                }
+                .disabled(!FileManager.default.fileExists(atPath: fileURL.path))
+            }
+        }
     }
 }
 

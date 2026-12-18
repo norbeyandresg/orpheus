@@ -32,7 +32,7 @@ struct NowPlayingView: View {
                         systemImage: "chevron.down",
                         helpText: "Minimize Now Playing stage (⌘⇧N)"
                     ) {
-                        withAnimation(.snappy(duration: 0.22)) {
+                        withAnimation(.easeOut(duration: 0.12)) {
                             player.showingNowPlaying = false
                         }
                     }
@@ -98,7 +98,7 @@ struct NowPlayingView: View {
                         .aspectRatio(contentMode: .fill)
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
-                        .blur(radius: 90)
+                        .blur(radius: 64)
                         .opacity(0.18)
                         .saturation(1.25)
                 }
@@ -111,6 +111,7 @@ struct NowPlayingView: View {
                     endPoint: .bottom
                 )
             }
+            .drawingGroup()
         }
     }
 

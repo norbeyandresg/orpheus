@@ -32,10 +32,12 @@ final class AudioPlayer {
     var currentArtwork: NSImage?
     var playerNotice: String?
     var showingNowPlaying: Bool = false
+    var onRequestDefaultPlayback: (() -> Void)?
 
     private let player = AVPlayer()
     private var timeObserverToken: Any?
     private var endObserver: NSObjectProtocol?
+    private var mediaKeyMonitor: Any?
     private var isSeeking = false
     private var activeLibraryPath: String = ""
     private var remoteCommandsConfigured = false
@@ -72,6 +74,7 @@ final class AudioPlayer {
         applyAudioVolume()
         setupTimeObserver()
         setupRemoteCommands()
+        mediaKeyMonitor = Self.installMediaKeyMonitor(owner: self)
     }
 
     // MARK: - Starting Playback
@@ -152,6 +155,8 @@ final class AudioPlayer {
         if currentTrack == nil {
             if !queue.isEmpty {
                 loadAndPlay(index: 0)
+            } else {
+                onRequestDefaultPlayback?()
             }
             return
         }
@@ -333,7 +338,9 @@ final class AudioPlayer {
         sourceLabel = ""
         currentArtwork = nil
         showingNowPlaying = false
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        let center = MPNowPlayingInfoCenter.default()
+        center.nowPlayingInfo = nil
+        center.playbackState = .stopped
     }
 
     // MARK: - Helpers
@@ -516,8 +523,10 @@ final class AudioPlayer {
     }
 
     private func updateNowPlayingInfo() {
+        let center = MPNowPlayingInfoCenter.default()
         guard let track = currentTrack else {
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            center.nowPlayingInfo = nil
+            center.playbackState = .stopped
             return
         }
         var info: [String: Any] = [
@@ -532,10 +541,38 @@ final class AudioPlayer {
             let box = CachedArtwork(image: art)
             info[MPMediaItemPropertyArtwork] = Self.makeMediaArtwork(size: art.size, box: box)
         }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        center.nowPlayingInfo = info
+        center.playbackState = isPlaying ? .playing : .paused
     }
 
     // MARK: - Nonisolated ObjC Callback Bridges (avoids Swift 6 MainActor queue assertions on XPC/AVFoundation queues)
+
+    private nonisolated static func installMediaKeyMonitor(owner: AudioPlayer) -> Any? {
+        NSEvent.addLocalMonitorForEvents(matching: .systemDefined) { [weak owner] event in
+            guard event.subtype.rawValue == 8 else { return event }
+            let data1 = event.data1
+            let keyCode = (data1 & 0xFFFF0000) >> 16
+            let keyFlags = data1 & 0x0000FFFF
+            let keyState = (keyFlags & 0xFF00) >> 8
+            let isRepeat = (keyFlags & 0x1) != 0
+            // 0xA = key down
+            guard keyState == 0xA && !isRepeat else { return event }
+
+            switch keyCode {
+            case 16: // NX_KEYTYPE_PLAY
+                Task { @MainActor [weak owner] in owner?.togglePlayPause() }
+                return nil
+            case 17, 19: // NX_KEYTYPE_NEXT, NX_KEYTYPE_FAST
+                Task { @MainActor [weak owner] in owner?.nextTrack() }
+                return nil
+            case 18, 20: // NX_KEYTYPE_PREVIOUS, NX_KEYTYPE_REWIND
+                Task { @MainActor [weak owner] in owner?.previousTrack() }
+                return nil
+            default:
+                return event
+            }
+        }
+    }
 
     private nonisolated static func makeMediaArtwork(
         size: CGSize,

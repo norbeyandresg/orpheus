@@ -78,7 +78,7 @@ struct OrpheusApp: App {
                 Divider()
 
                 Button(store.player.showingNowPlaying ? "Minimize Now Playing" : "Show Now Playing") {
-                    withAnimation(.snappy(duration: 0.22)) {
+                    withAnimation(.easeOut(duration: 0.12)) {
                         store.player.showingNowPlaying.toggle()
                     }
                 }

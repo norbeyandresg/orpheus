@@ -32,7 +32,7 @@ struct ContentView: View {
                 Group {
                     if store.player.showingNowPlaying && store.player.currentTrack != nil {
                         NowPlayingView(player: store.player, store: store)
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                            .transition(.opacity)
                     } else {
                         switch section {
                         case .library:
@@ -62,15 +62,18 @@ struct ContentView: View {
                         MiniPlayerBar(player: store.player, store: store)
                     }
                 }
-                .padding(.horizontal, 78)
+                .padding(.horizontal, 24)
                 .padding(.bottom, 14)
                 .padding(.top, 4)
             }
         }
         .overlay(alignment: .bottomTrailing) {
+            let bottomOffset: CGFloat = (store.player.currentTrack != nil ? 82 : 16)
+                + (store.activeProgress != nil ? 58 : 0)
             orpheusFloatingButton
                 .padding(.trailing, 20)
-                .padding(.bottom, 14)
+                .padding(.bottom, bottomOffset)
+                .animation(.snappy(duration: 0.18), value: bottomOffset)
         }
         .onChange(of: section) {
             showingQuickActions = false

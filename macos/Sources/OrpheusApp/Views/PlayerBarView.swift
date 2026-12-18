@@ -26,7 +26,7 @@ struct MiniPlayerBar: View {
             HStack(spacing: 12) {
                 // Artwork & Track Info (click expands Now Playing stage)
                 Button {
-                    withAnimation(.snappy(duration: 0.22)) {
+                    withAnimation(.easeOut(duration: 0.12)) {
                         player.showingNowPlaying.toggle()
                     }
                 } label: {
@@ -204,7 +204,7 @@ struct MiniPlayerBar: View {
                     }
 
                     Button {
-                        withAnimation(.snappy(duration: 0.22)) {
+                        withAnimation(.easeOut(duration: 0.12)) {
                             player.showingNowPlaying.toggle()
                         }
                     } label: {

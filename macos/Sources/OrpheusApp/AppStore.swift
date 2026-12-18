@@ -75,6 +75,18 @@ final class AppStore {
             guard let self else { return }
             Task { await self.refreshState() }
         }
+
+        self.player.onRequestDefaultPlayback = { [weak self] in
+            guard let self else { return }
+            let playable = self.playlists.filter { $0.downloadedCount > 0 }
+            guard !playable.isEmpty else { return }
+            self.player.playPlaylists(
+                playable,
+                libraryPath: self.libraryPath,
+                shuffle: true,
+                label: "Library Mix"
+            )
+        }
     }
 
     private var client: BridgeClient {
