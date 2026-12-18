@@ -48,6 +48,7 @@ struct ContentView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .ignoresSafeArea(.container, edges: .top)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if store.activeProgress != nil || store.player.currentTrack != nil {
@@ -73,12 +74,14 @@ struct ContentView: View {
                 Text("Orpheus")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .fixedSize()
             }
-            .frame(minWidth: 110, alignment: .leading)
+            .padding(.leading, 82)
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 12)
 
-            HStack(spacing: 2) {
+            HStack(spacing: 4) {
                 ForEach(Array(sections.enumerated()), id: \.element) { idx, item in
                     DockItemButton(
                         section: item,
@@ -95,14 +98,8 @@ struct ContentView: View {
                     )
                 }
             }
-            .padding(3)
-            .background(Color.white.opacity(0.055), in: Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.75)
-            )
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 12)
 
             HStack(spacing: 8) {
                 Group {
@@ -124,22 +121,20 @@ struct ContentView: View {
 
                 SettingsLink {
                     Image(systemName: "gearshape.fill")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.secondary)
                         .frame(width: 26, height: 26)
-                        .background(Color.white.opacity(0.05), in: Circle())
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.75))
+                        .background(Color.white.opacity(0.06), in: Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.09), lineWidth: 0.75))
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .help("Settings (⌘,)")
             }
-            .frame(minWidth: 110, alignment: .trailing)
+            .padding(.trailing, 18)
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 2)
-        .padding(.bottom, 10)
-        .background(OrpheusTheme.obsidian.opacity(0.35))
+        .frame(height: 46)
+        .background(OrpheusTheme.obsidian.opacity(0.45))
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(Color.white.opacity(0.07))
@@ -276,49 +271,47 @@ private struct DockItemButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: section.systemImage)
-                        .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(
-                            isSelected
-                                ? Color(red: 0.03, green: 0.08, blue: 0.10)
-                                : Color.primary.opacity(0.75)
-                        )
-
-                    if badgeCount > 0 {
-                        Text("\(min(badgeCount, 99))")
-                            .font(.system(size: 8, weight: .bold).monospacedDigit())
-                            .foregroundStyle(Color(red: 0.04, green: 0.07, blue: 0.09))
-                            .padding(.horizontal, 3.5)
-                            .padding(.vertical, 0.5)
-                            .background(badgeIsAlert ? Color.orange : OrpheusTheme.emerald, in: Capsule())
-                            .offset(x: 6, y: -5)
-                    }
-                }
-
-                Text(section.title)
+                Image(systemName: section.systemImage)
                     .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
                     .foregroundStyle(
                         isSelected
-                            ? Color(red: 0.03, green: 0.08, blue: 0.10)
-                            : .secondary
+                            ? AnyShapeStyle(OrpheusTheme.brandGradient)
+                            : AnyShapeStyle(Color.primary.opacity(0.75))
                     )
+
+                Text(section.title)
+                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .medium))
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+
+                if badgeCount > 0 {
+                    Text("\(min(badgeCount, 99))")
+                        .font(.system(size: 9, weight: .bold).monospacedDigit())
+                        .foregroundStyle(Color(red: 0.04, green: 0.07, blue: 0.09))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(badgeIsAlert ? Color.orange : OrpheusTheme.emerald, in: Capsule())
+                }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
             .background(
-                Capsule()
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(
                         isSelected
-                            ? AnyShapeStyle(OrpheusTheme.brandGradient)
-                            : AnyShapeStyle(
-                                isHovered ? Color.white.opacity(0.08) : Color.clear
-                            )
+                            ? Color.white.opacity(0.10)
+                            : (isHovered ? Color.white.opacity(0.05) : Color.clear)
                     )
             )
-            .scaleEffect(isHovered ? 1.03 : 1.0)
-            .animation(.spring(response: 0.2, dampingFraction: 0.75), value: isHovered)
-            .contentShape(Capsule())
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(
+                        isSelected ? OrpheusTheme.cyan.opacity(0.30) : Color.clear,
+                        lineWidth: 0.75
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .keyboardShortcut(KeyEquivalent(Character("\(shortcutNumber)")), modifiers: .command)

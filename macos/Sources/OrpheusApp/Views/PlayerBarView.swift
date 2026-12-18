@@ -33,8 +33,8 @@ struct MiniPlayerBar: View {
                     HStack(spacing: 10) {
                         TrackArtworkSquare(
                             image: player.currentArtwork,
-                            size: 38,
-                            cornerRadius: 19
+                            size: 40,
+                            cornerRadius: 20
                         )
 
                         VStack(alignment: .leading, spacing: 1) {
@@ -229,17 +229,19 @@ struct MiniPlayerBar: View {
                     .help("Stop playback and close mini-player")
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .frame(maxWidth: 740)
+            .padding(.leading, 8)
+            .padding(.trailing, 16)
+            .padding(.vertical, 8)
+            .frame(maxWidth: 700)
             .background(.ultraThinMaterial, in: Capsule())
             .background(
-                OrpheusTheme.obsidian.opacity(0.64),
+                OrpheusTheme.obsidian.opacity(0.68),
                 in: Capsule()
             )
             .overlay(alignment: .bottom) {
                 scrubberStrip
-                    .padding(.horizontal, 26)
+                    .padding(.horizontal, 30)
+                    .padding(.bottom, 2)
             }
             .overlay(
                 Capsule()
