@@ -21,6 +21,15 @@ def main():
         sys.exit(1)
 
     try:
+        pkg_res = orp.check_and_update_packages(force=False)
+        if pkg_res.get("updated"):
+            names = ", ".join(f"{u['name']} ({u['from']}→{u['to']})" for u in pkg_res["updated"])
+            logger.info(f"Auto-updated packages: {names}")
+    except Exception as e:
+        logger.warning(f"Package auto-update check failed (continuing sync): {e}")
+
+    try:
+        orp.ensure_ytm_auth()
         upstream_playlists = orp.get_playlists()
         logger.info(f"Found {len(upstream_playlists)} playlists in library")
     except Exception as e:

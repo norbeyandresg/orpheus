@@ -17,8 +17,9 @@ def setup_logger(name="Orpheus"):
         console_handler.setFormatter(formatter)
         logger.addHandler(console_handler)
 
-        # File Handler (with rotation)
-        log_file = "orpheus.log"
+        # File Handler (with rotation), anchored to the project directory
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        log_file = os.path.join(base_dir, "orpheus.log")
         file_handler = RotatingFileHandler(log_file, maxBytes=5*1024*1024, backupCount=5)
         file_handler.setFormatter(formatter)
         logger.addHandler(file_handler)

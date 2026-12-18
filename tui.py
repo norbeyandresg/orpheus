@@ -9,7 +9,7 @@ Run with:  python tui.py
 Keys:
   j / k or ↓ / ↑   move          g / G   top / bottom
   ↵                run action    r       refresh library
-  s S w b u x X    shortcuts     q       quit
+  s S w b u d x X c  shortcuts   q       quit
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ import termios
 import tty
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Deque, List, Optional, Tuple
+from typing import Deque, Dict, List, Optional, Tuple
 
 import readchar
 from art import text2art
@@ -38,7 +38,7 @@ from rich.table import Table
 from rich.text import Text
 
 from logger_setup import setup_logger
-from orpheus import Orpheus
+from orpheus import DEFAULT_DEVICE_AUDIO_PREFIX, Orpheus
 
 logger = setup_logger("OrpheusTUI")
 
@@ -471,12 +471,24 @@ class _Loop:
         self.state.overlay = None
         self.refresh()
 
-    def select_one(self, title: str, options: List[Tuple[str, object]]) -> Optional[object]:
+    def _menu_max_rows(self) -> int:
+        # Leave room for header(6)+status(4)+logs(8)+footer(3) + overlay borders/padding(4)
+        return max(5, self.console.size.height - 25)
+
+    def select_one(
+        self, title: str, options: List[Tuple[str, object]], width: int = 60
+    ) -> Optional[object]:
         if not options:
             return None
         idx = 0
+        box_w = min(width, max(40, self.console.size.width - 4))
         while True:
-            self._show_overlay(_menu_panel(title, options, idx, hint="↵ select · esc cancel"))
+            self._show_overlay(
+                _menu_panel(
+                    title, options, idx, hint="↵ select · esc cancel",
+                    width=box_w, max_rows=self._menu_max_rows(),
+                )
+            )
             key = read_key()
             if key in (K.DOWN, "j"):
                 idx = (idx + 1) % len(options)
@@ -489,15 +501,21 @@ class _Loop:
                 self._clear_overlay()
                 return None
 
-    def select_many(self, title: str, options: List[Tuple[str, object]]) -> Optional[List[object]]:
+    def select_many(
+        self, title: str, options: List[Tuple[str, object]], width: int = 60
+    ) -> Optional[List[object]]:
         if not options:
             return None
         idx = 0
         chosen: set[int] = set()
+        box_w = min(width, max(40, self.console.size.width - 4))
         while True:
             self._show_overlay(
-                _menu_panel(title, options, idx, chosen=chosen,
-                            hint="space toggle · ↵ confirm · esc cancel")
+                _menu_panel(
+                    title, options, idx, chosen=chosen,
+                    hint="space toggle · ↵ confirm · esc cancel",
+                    width=box_w, max_rows=self._menu_max_rows(),
+                )
             )
             key = read_key()
             if key in (K.DOWN, "j"):
@@ -513,8 +531,15 @@ class _Loop:
                 self._clear_overlay()
                 return None
 
-    def text_input(self, title: str) -> Optional[str]:
-        buf = ""
+    def text_input(
+        self,
+        title: str,
+        initial: str = "",
+        allow_empty: bool = False,
+        width: int = 72,
+    ) -> Optional[str]:
+        buf = initial
+        box_w = min(width, max(44, self.console.size.width - 4))
         while True:
             field = Text()
             field.append(buf or " ", style="white on grey23")
@@ -522,17 +547,22 @@ class _Loop:
             panel = Panel(
                 Group(Text(title, style=f"bold {ACCENT}"), Text(""), field),
                 title="Input", title_align="left", border_style=ACCENT,
-                box=HEAVY, width=60, padding=(1, 2),
-                subtitle="↵ confirm · esc cancel", subtitle_align="right",
+                box=HEAVY, width=box_w, padding=(1, 2),
+                subtitle="↵ confirm · ctrl-u clear · esc cancel", subtitle_align="right",
             )
             self._show_overlay(panel)
             key = read_key()
             if key in (K.ENTER, "\r", "\n"):
                 self._clear_overlay()
-                return buf.strip()
+                val = buf.strip()
+                if not val and not allow_empty:
+                    return None
+                return val
             elif key in (K.ESC, "\x03"):
                 self._clear_overlay()
                 return None
+            elif key == "\x15":  # Ctrl-U clears input
+                buf = ""
             elif key in (K.BACKSPACE, "\x7f", "\b"):
                 buf = buf[:-1]
             elif len(key) == 1 and key.isprintable():
@@ -596,20 +626,36 @@ class _Loop:
                 return False
 
 
-def _menu_panel(title, options, idx, chosen=None, hint="") -> Panel:
+def _menu_panel(
+    title, options, idx, chosen=None, hint="", width=60, max_rows=None
+) -> Panel:
     table = Table.grid(padding=(0, 1), expand=True)
     table.add_column()
-    for i, (label, _value) in enumerate(options):
+    n = len(options)
+    if max_rows is not None and n > max_rows:
+        win = max(3, max_rows - 2)
+        start = max(0, min(idx - win // 2, n - win))
+        end = start + win
+    else:
+        start, end = 0, n
+
+    if start > 0:
+        table.add_row(Text(f"… {start} more above", style=DIM))
+    for i in range(start, end):
+        label, _value = options[i]
         mark = ""
         if chosen is not None:
             mark = "[x] " if i in chosen else "[ ] "
-        line = Text(f"{mark}{label}")
+        line = Text(f"{mark}{label}", no_wrap=True, overflow="ellipsis")
         if i == idx:
             line.stylize(f"bold black on {ACCENT}")
         table.add_row(line)
+    if end < n:
+        table.add_row(Text(f"… {n - end} more below", style=DIM))
+
     return Panel(
         table, title=f"[bold {ACCENT}]{title}[/]", title_align="left",
-        border_style=ACCENT, box=HEAVY, width=60, padding=(1, 2),
+        border_style=ACCENT, box=HEAVY, width=width, padding=(1, 2),
         subtitle=f"[{DIM}]{hint}[/]", subtitle_align="right",
     )
 
@@ -654,6 +700,7 @@ def _run_sync(loop: _Loop, orp: Orpheus, targets: List[Tuple[str, str]]) -> None
     p.queue = [title for title, _ in targets]
     p.playlists_total = len(targets)
     p.playlists_done = 0
+    failed = 0
     try:
         for title, pid in targets:
             p.current = title
@@ -661,21 +708,32 @@ def _run_sync(loop: _Loop, orp: Orpheus, targets: List[Tuple[str, str]]) -> None
             p.tracks_total = 0
             loop.refresh()
 
-            playlist = orp.get_playlist_details(pid)
-            p.tracks_total = len(playlist.get("tracks", []))
-            loop.refresh()
-
-            def on_progress(done: int, total: int) -> None:
-                p.tracks_done, p.tracks_total = done, total
+            try:
+                playlist = orp.get_playlist_details(pid)
+                p.tracks_total = len(playlist.get("tracks", []))
                 loop.refresh()
 
-            orp.download_playlist_tracks(playlist, on_progress=on_progress, quiet=True)
-            orp.cleanup_missing_tracks_from_playlist(playlist)
-            orp.create_m3u8_playlist_file(title)
+                def on_progress(done: int, total: int) -> None:
+                    p.tracks_done, p.tracks_total = done, total
+                    loop.refresh()
+
+                orp.download_playlist_tracks(playlist, on_progress=on_progress, quiet=True)
+                orp.cleanup_missing_tracks_from_playlist(playlist)
+                orp.create_m3u8_playlist_file(title)
+            except Exception as e:
+                failed += 1
+                logger.exception(f"Error syncing playlist '{title}': {e}")
+
             p.playlists_done += 1
             loop.refresh()
         orp.cleanup_removed_playlists()
-        loop.state.status = f"Synced {len(targets)} playlist(s)."
+        if failed:
+            loop.state.status = (
+                f"Synced {len(targets) - failed}/{len(targets)} playlist(s) "
+                f"({failed} failed — see Logs)."
+            )
+        else:
+            loop.state.status = f"Synced {len(targets)} playlist(s)."
     except KeyboardInterrupt:
         loop.state.status = "Sync cancelled."
     finally:
@@ -872,6 +930,390 @@ def action_weekly_discovery(loop: _Loop, orp: Orpheus) -> None:
         loop.refresh()
 
 
+def _pick_mount_path(loop: _Loop, orp: Orpheus) -> Optional[Tuple[str, str]]:
+    """Let the user choose a mounted /Volumes drive or enter a custom path.
+    Returns (suggested_name, path) or None on cancel."""
+    volumes = orp.list_mounted_volumes()
+    options: List[Tuple[str, object]] = [
+        (f"● {v['name']}   ({v['path']})", v) for v in volumes
+    ]
+    options.append(("✎ Enter custom destination path…", "__custom__"))
+    choice = loop.select_one("Select mounted device / destination", options, width=76)
+    if choice is None:
+        return None
+    if choice == "__custom__":
+        custom = loop.text_input("Destination root path (e.g. /Volumes/FIIO_SD):")
+        if not custom:
+            return None
+        expanded = os.path.expanduser(custom)
+        return (os.path.basename(expanded.rstrip("/")) or "Device", expanded)
+    return (choice["name"], choice["path"])
+
+
+def _prompt_device_profile(
+    loop: _Loop, orp: Orpheus, default_name: str, mount_path: str
+) -> Optional[Tuple[str, Dict]]:
+    """Interactively build and optionally save a device sync profile."""
+    name = loop.text_input("Device / DAP name:", initial=default_name)
+    if not name:
+        return None
+    music_dir = loop.text_input(
+        "Audio subfolder on device (blank = root):", initial="Music", allow_empty=True
+    )
+    if music_dir is None:
+        return None
+    playlists_dir = loop.text_input(
+        "Playlists subfolder on device (blank = skip .m3u8):",
+        initial="Playlists",
+        allow_empty=True,
+    )
+    if playlists_dir is None:
+        return None
+    audio_prefix = loop.text_input(
+        "Audio path prefix inside device .m3u8 files:",
+        initial=DEFAULT_DEVICE_AUDIO_PREFIX,
+        allow_empty=True,
+    )
+    if audio_prefix is None:
+        return None
+    delete_removed = loop.confirm(
+        f"Mirror mode for '{name}' (delete tracks/playlists removed from library)?"
+    )
+    profile = {
+        "mount_path": mount_path,
+        "music_dir": music_dir.strip().strip("/"),
+        "playlists_dir": playlists_dir.strip().strip("/"),
+        "audio_prefix": (audio_prefix or DEFAULT_DEVICE_AUDIO_PREFIX).strip().rstrip("/"),
+        "delete_removed": delete_removed,
+    }
+    return name, profile
+
+
+def _run_device_sync(
+    loop: _Loop,
+    orp: Orpheus,
+    name: str,
+    device: Dict,
+    playlist_names: Optional[List[str]] = None,
+) -> None:
+    p = loop.state.progress
+    p.active = True
+    p.title = f"Device Sync · {name}"
+    p.verb = "syncing"
+    p.unit_label = "Files"
+    p.queue = [f"{name} ({device['mount_path']})"]
+    p.playlists_total = 1
+    p.playlists_done = 0
+    p.current = device["mount_path"]
+    p.tracks_done = 0
+    p.tracks_total = 0
+    loop.refresh()
+    try:
+        def on_progress(done: int, total: int, fname: str) -> None:
+            p.tracks_done, p.tracks_total = done, total
+            p.current = f"{name} · {fname}"
+            loop.refresh()
+
+        res = orp.sync_to_device(
+            device, playlist_names=playlist_names, on_progress=on_progress
+        )
+        p.playlists_done = 1
+        loop.refresh()
+        del_note = ""
+        if res["deleted_audio"] or res["deleted_playlists"]:
+            del_note = (
+                f", deleted {res['deleted_audio']} audio / "
+                f"{res['deleted_playlists']} playlists"
+            )
+        loop.state.status = (
+            f"Synced '{name}': copied {res['copied']}, skipped {res['skipped']}, "
+            f"{res['playlists']} playlists{del_note}."
+        )
+    except KeyboardInterrupt:
+        loop.state.status = "Device sync cancelled."
+    finally:
+        p.active = False
+        with contextlib.suppress(Exception):
+            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+        loop.refresh()
+
+
+def _run_device_translate(loop: _Loop, orp: Orpheus, name: str, device: Dict) -> None:
+    p = loop.state.progress
+    p.active = True
+    p.title = f"Translate Playlists · {name}"
+    p.verb = "translating"
+    p.unit_label = "Playlists"
+    p.queue = [f"{name} ({device['mount_path']})"]
+    p.playlists_total = 1
+    p.playlists_done = 0
+    p.current = device["mount_path"]
+    p.tracks_done = 0
+    p.tracks_total = 0
+    loop.refresh()
+    try:
+        def on_progress(done: int, total: int, fname: str) -> None:
+            p.tracks_done, p.tracks_total = done, total
+            p.current = f"{name} · {fname}"
+            loop.refresh()
+
+        res = orp.translate_device_playlists(device, on_progress=on_progress)
+        p.playlists_done = 1
+        loop.refresh()
+        del_note = (
+            f", deleted {res['deleted_playlists']} stale"
+            if res.get("deleted_playlists")
+            else ""
+        )
+        loop.state.status = (
+            f"Translated {res['playlists']} playlist(s) for '{name}' "
+            f"(prefix: {res['audio_prefix']}{del_note})."
+        )
+    except KeyboardInterrupt:
+        loop.state.status = "Playlist translation cancelled."
+    finally:
+        p.active = False
+        with contextlib.suppress(Exception):
+            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+        loop.refresh()
+
+
+def action_device_sync(loop: _Loop, orp: Orpheus) -> None:
+    devices = orp.load_devices()
+    options: List[Tuple[str, object]] = []
+    for name, cfg in devices.items():
+        mounted = os.path.isdir(os.path.expanduser(cfg["mount_path"]))
+        badge = "✓ mounted" if mounted else "○ unmounted"
+        options.append((f"{name}  [{badge}]  {cfg['mount_path']}", ("saved", name, cfg)))
+    options.append(("+ Select mounted volume / custom path…", ("quick", None, None)))
+
+    picked = loop.select_one("Send library to device / DAP", options, width=82)
+    if picked is None:
+        return
+    kind, name, device = picked
+    if kind == "quick":
+        target = _pick_mount_path(loop, orp)
+        if not target:
+            return
+        suggested_name, mount_path = target
+        built = _prompt_device_profile(loop, orp, suggested_name, mount_path)
+        if not built:
+            return
+        name, device = built
+        if loop.confirm(f"Save '{name}' to device profiles for future syncs?"):
+            orp.save_device(
+                name,
+                device["mount_path"],
+                music_dir=device["music_dir"],
+                playlists_dir=device["playlists_dir"],
+                audio_prefix=device["audio_prefix"],
+                delete_removed=device["delete_removed"],
+            )
+
+    if not os.path.isdir(orp._resolve_device_mount(device["mount_path"])):
+        loop.state.status = f"Device '{name}' is not mounted: {device['mount_path']}"
+        loop.refresh()
+        return
+
+    mode = loop.select_one(
+        f"Action for '{name}'",
+        [
+            ("Sync audio + translated playlists", "sync"),
+            ("Sync selected playlists only…", "sync_selected"),
+            ("Translate playlists only (.m3u8)", "translate"),
+        ],
+        width=60,
+    )
+    if mode is None:
+        return
+    if mode == "translate":
+        _run_device_translate(loop, orp, name, device)
+        return
+
+    selected_playlists: Optional[List[str]] = None
+    if mode == "sync_selected":
+        all_local = sorted(set(orp.get_local_playlists()) | set(orp.load_blends().keys()))
+        picked_pls = loop.select_many(
+            f"Select playlists to sync to '{name}'",
+            [(pl, pl) for pl in all_local],
+        )
+        if not picked_pls:
+            return
+        selected_playlists = picked_pls
+
+    mirror_note = " [MIRROR DELETE ON]" if device.get("delete_removed") else ""
+    scope_note = (
+        f" ({len(selected_playlists)} selected playlists)"
+        if selected_playlists
+        else ""
+    )
+    if not loop.confirm(f"Sync library{scope_note} to '{name}' ({device['mount_path']}){mirror_note}?"):
+        return
+    _run_device_sync(loop, orp, name, device, playlist_names=selected_playlists)
+
+
+def _configure_env_paths(loop: _Loop, orp: Orpheus) -> None:
+    while True:
+        items = orp.get_config()
+        options: List[Tuple[str, object]] = [
+            (
+                f"{item['key']:<24} [{item['source']:<7}]  {item['value']}",
+                item,
+            )
+            for item in items
+        ]
+        chosen = loop.select_one("Configure paths & settings (.env)", options, width=88)
+        if chosen is None:
+            return
+        new_val = loop.text_input(
+            f"{chosen['key']} — {chosen['desc']}",
+            initial=chosen["value"],
+            width=80,
+        )
+        if new_val is None:
+            continue
+        orp.set_config_value(chosen["key"], new_val)
+        loop.state.status = f"Saved {chosen['key']} = {new_val}"
+        _refresh_entries(loop, orp)
+
+
+def _configure_add_device(loop: _Loop, orp: Orpheus) -> None:
+    target = _pick_mount_path(loop, orp)
+    if not target:
+        return
+    suggested_name, mount_path = target
+    built = _prompt_device_profile(loop, orp, suggested_name, mount_path)
+    if not built:
+        return
+    name, profile = built
+    orp.save_device(
+        name,
+        profile["mount_path"],
+        music_dir=profile["music_dir"],
+        playlists_dir=profile["playlists_dir"],
+        audio_prefix=profile["audio_prefix"],
+        delete_removed=profile["delete_removed"],
+    )
+    loop.state.status = f"Saved device '{name}' -> {profile['mount_path']}"
+    loop.refresh()
+
+
+def _configure_remove_device(loop: _Loop, orp: Orpheus) -> None:
+    devices = orp.load_devices()
+    if not devices:
+        loop.state.status = "No saved devices to remove."
+        loop.refresh()
+        return
+    options = [(f"{n}  ({d['mount_path']})", n) for n, d in devices.items()]
+    name = loop.select_one("Remove device profile", options, width=76)
+    if name and loop.confirm(f"Remove saved device '{name}'?"):
+        orp.remove_device(name)
+        loop.state.status = f"Removed device '{name}'."
+        loop.refresh()
+
+
+def _configure_view_summary(loop: _Loop, orp: Orpheus) -> None:
+    lines = ["[Paths & Settings (.env)]"]
+    for item in orp.get_config():
+        lines.append(f"  {item['key']} = {item['value']}  ({item['source']})")
+    lines.append("")
+    lines.append("[Saved Devices / DAPs]")
+    devices = orp.load_devices()
+    if not devices:
+        lines.append("  (none configured)")
+    else:
+        for name, cfg in devices.items():
+            mounted = "mounted" if os.path.isdir(os.path.expanduser(cfg["mount_path"])) else "unmounted"
+            lines.append(
+                f"  {name} [{mounted}] -> {cfg['mount_path']} "
+                f"(music: {cfg.get('music_dir') or '.'}, "
+                f"playlists: {cfg.get('playlists_dir') or 'off'}, "
+                f"prefix: {cfg.get('audio_prefix', '')})"
+            )
+    loop.show_list("Active Configuration", lines, subtitle=orp.env_path)
+
+
+def action_configure(loop: _Loop, orp: Orpheus) -> None:
+    while True:
+        choice = loop.select_one(
+            "Configure Orpheus",
+            [
+                ("Edit paths & settings (.env)", "env"),
+                ("Add / edit device or DAP profile", "add_dev"),
+                ("Remove device profile", "rm_dev"),
+                ("View active config & devices", "view"),
+            ],
+            width=64,
+        )
+        if choice is None:
+            return
+        if choice == "env":
+            _configure_env_paths(loop, orp)
+        elif choice == "add_dev":
+            _configure_add_device(loop, orp)
+        elif choice == "rm_dev":
+            _configure_remove_device(loop, orp)
+        elif choice == "view":
+            _configure_view_summary(loop, orp)
+
+
+def action_deduplicate(loop: _Loop, orp: Orpheus) -> None:
+    local = orp.get_local_playlists()
+    if not local:
+        loop.state.status = "No local playlists to deduplicate."
+        loop.refresh()
+        return
+
+    options: List[Tuple[str, object]] = [
+        ("★ All local playlists", "__all__"),
+        *[(n, n) for n in local],
+    ]
+    choice = loop.select_one("Deduplicate playlist (local + YouTube Music)", options, width=72)
+    if choice is None:
+        return
+    names = local if choice == "__all__" else [str(choice)]
+    preview = orp.deduplicate_playlists(playlist_names=names, dry_run=True)
+    tot_loc = preview["total_local_removed"]
+    tot_up = preview["total_upstream_removed"]
+    if tot_loc == 0 and tot_up == 0:
+        loop.state.status = "No duplicate tracks found."
+        loop.refresh()
+        return
+
+    label = "all playlists" if choice == "__all__" else f"'{choice}'"
+    preview_lines: List[str] = []
+    for item in preview.get("results", []):
+        for grp in item.get("duplicate_groups", []):
+            kept = grp.get("kept", {})
+            k_art = f" — {kept['artist']}" if kept.get("artist") else ""
+            k_dur = f" [{kept['duration']}]" if kept.get("duration") and kept["duration"] != "—" else ""
+            preview_lines.append(
+                f"[{item['playlist']}] KEEP: {kept.get('title', '?')}{k_art}{k_dur} ({kept.get('videoId', '')})"
+            )
+            for d in grp.get("duplicates", []):
+                artist = f" — {d['artist']}" if d.get("artist") else ""
+                dur = f" [{d['duration']}]" if d.get("duration") and d["duration"] != "—" else ""
+                preview_lines.append(
+                    f"    ↳ REMOVE: {d['title']}{artist}{dur} ({d['reason']} · {d['scope']} · {d['videoId']})"
+                )
+    if preview_lines:
+        loop.show_list(
+            f"Duplicate tracks in {label}",
+            preview_lines,
+            subtitle=f"{tot_up} upstream · {tot_loc} local duplicate(s)",
+        )
+    if not loop.confirm(
+        f"Remove {tot_up} upstream and {tot_loc} local duplicate(s) from {label}?"
+    ):
+        return
+    res = orp.deduplicate_playlists(playlist_names=names, dry_run=False)
+    loop.state.status = (
+        f"Deduplicated {res['playlists_processed']} playlist(s): "
+        f"-{res['total_upstream_removed']} upstream, -{res['total_local_removed']} local."
+    )
+    _refresh_entries(loop, orp)
+
+
 # --------------------------------------------------------------------------- #
 # Menu + event loop
 # --------------------------------------------------------------------------- #
@@ -882,8 +1324,11 @@ MENU = [
     {"key": "w", "label": "Sync weekly discovery", "desc": "list ListenBrainz weekly exploration", "action": action_weekly_discovery},
     {"key": "b", "label": "Create blend", "desc": "mix downloaded playlists into one", "action": action_blend},
     {"key": "u", "label": "Update blend", "desc": "regenerate a blend from its sources", "action": action_update},
+    {"key": "d", "label": "Sync to device / DAP", "desc": "send library & playlists to a DAP or folder", "action": action_device_sync},
+    {"key": "D", "label": "Deduplicate", "desc": "remove duplicate tracks locally & upstream", "action": action_deduplicate},
     {"key": "x", "label": "Remove", "desc": "delete a playlist or blend locally", "action": action_remove},
     {"key": "X", "label": "Remove downloads", "desc": "delete a playlist's downloaded audio + files", "action": action_remove_downloads},
+    {"key": "c", "label": "Configure", "desc": "edit paths, settings & device profiles", "action": action_configure},
     {"key": "q", "label": "Quit", "desc": "exit Orpheus", "action": None},
 ]
 
@@ -892,8 +1337,15 @@ def run_menu_item(index: int, loop: _Loop, orp: Orpheus) -> None:
     item = MENU[index]
     if item["action"] is None:
         loop.state.running = False
-    else:
+        return
+    try:
         item["action"](loop, orp)
+    except Exception as e:
+        logger.exception(f"Action '{item['label']}' failed: {e}")
+        loop.state.overlay = None
+        loop.state.progress.active = False
+        loop.state.status = f"{item['label']} failed: {e}"
+        loop.refresh()
 
 
 def handle_key(key: str, loop: _Loop, orp: Orpheus) -> None:

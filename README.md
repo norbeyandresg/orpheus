@@ -1,97 +1,68 @@
-# Orpheus
+<p align="center">
+  <img src="macos/Resources/logo.png" width="128" alt="Orpheus" />
+</p>
 
-Orpheus is a Python-based tool that allows you to synchronize your YouTube Music library by downloading selected playlists to your local machine. With Orpheus, you can view all your YouTube Music playlists, choose which ones to sync, and the application will handle the downloading process for you.
+<h1 align="center">Orpheus</h1>
+
+<p align="center">
+  YouTube Music library synchronizer, playlist deduplicator, blend builder, and DAP/phone sync manager with a native macOS SwiftUI app and Rich terminal UI.
+</p>
 
 ## Features
 
-- **Playlist Selection**: Browse and select which of your YouTube Music playlists you want to download.
-- **Local Synchronization**: Downloads new media and remove tracks that you already remove from YouTube Music
-- **User-Friendly Interface**: Simple command-line interface for ease of use.
+- **Native macOS App (`macos/`):** SwiftUI interface featuring playlist artwork tiles, per-playlist/track sync status badges, floating navigation dock, Settings editor, and live log streaming via `bridge.py`.
+- **Single Canonical Playlist Source:** Downloads audio as tagged 320 kbps `.mp3`s (`<videoId>.mp3`) into `LIBRARY_PATH` and stores one canonical `.m3u8` per playlist in `PLAYLISTS_PATH` (`~/Music/Playlists`).
+- **Device & DAP Sync + On-Demand Playlist Translation:** Syncs full libraries or selected playlists to external SD cards (`/Volumes/...`) and Android devices via MacDroid (`~/Library/CloudStorage/MacDroid-*`), translating `.m3u8` audio prefixes per device and monitoring MacDroid FileProvider upload progress.
+- **Playlist Deduplication:** Scans and removes duplicates across both local `.m3u8` files and YouTube Music by exact `videoId`, exact `(title, artist)`, or normalized version/naming variants (`Remastered`, `Acoustic`, `Official Video`, etc.) with a nested group preview.
+- **Blends & Weekly Discovery:** Mix downloaded playlists into local blends (`blends.json`) and pull ListenBrainz Weekly Exploration playlists into YouTube Music.
+- **Automatic Browser Auth Sync & Package Updates:** Refreshes expiring YouTube Music cookies automatically from your configured browser (`AUTH_BROWSER`, default `brave`) for both `ytmusicapi` and `yt-dlp`, and checks core Python dependencies every 24 hours.
 
-## Prerequisites
+## Setup
 
-Before installing Orpheus, ensure you have the following installed on your system:
+Requires Python 3.10+, `ffmpeg`, and Swift 6+ / Xcode Command Line Tools (for the macOS app).
 
-- **Python 3.x**: Orpheus requires Python 3.x to run. You can download it from the [official Python website](https://www.python.org/downloads/).
+```bash
+git clone https://github.com/norbeyandresg/orpheus.git
+cd orpheus
+~/.virtualenvs/orph/bin/pip install -r requirements.txt
+```
 
-## Installation
+### Configuration (`.env`)
 
-To install Orpheus, follow these steps:
+Settings can be edited in the macOS app (**Settings → Paths / Integrations / Runtime**), TUI (`c`), or `.env`:
 
-1. **Clone the Repository**: Begin by cloning the Orpheus repository from GitHub:
-
-   ```bash
-   git clone https://github.com/norbeyandresg/orpheus.git
-   ```
-
-2. **Navigate to the Project Directory**: Move into the Orpheus directory:
-
-   ```bash
-   cd orpheus
-   ```
-
-3. **Install Dependencies**: Install the required Python packages using `pip`:
-
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-   This command will install all the necessary libraries listed in the `requirements.txt` file.
+- `LIBRARY_PATH` — local folder for downloaded `.mp3` files
+- `PLAYLISTS_PATH` — canonical folder for local `.m3u8` files (default `~/Music/Playlists`)
+- `BEETS_PATH`, `BLENDS_PATH`, `DEVICES_PATH` — beets binary & local registry JSON paths
+- `AUTH_BROWSER`, `AUTH_BROWSER_PROFILE` — browser used to auto-sync live YouTube Music cookies (e.g. `brave` / `Default`)
+- `LISTENBRAINZ_USER`, `DISCOVERY_PLAYLIST_NAME` — weekly discovery target
+- `AUTO_UPDATE_PACKAGES` — `true` / `false` for 24h dependency update checks
 
 ## Usage
 
-To run Orpheus and start synchronizing your playlists:
+### macOS App (Build & Install)
 
-1. **Execute the Application**: Launch the application by running:
+```bash
+./macos/run.sh release --install --open
+```
 
-   ```bash
-   python ui.py
-   ```
+This builds `Orpheus.app` in release mode, installs it to `/Applications/Orpheus.app`, and opens it.
 
-### Automated Sync (CLI)
+### Terminal & Cron Entry Points
 
-If you want to sync all your playlists at once without selecting them manually, you can use the sync script:
+```bash
+~/.virtualenvs/orph/bin/python tui.py   # Full-screen interactive Rich TUI
+~/.virtualenvs/orph/bin/python sync.py  # Non-interactive full sync + blend update (cron)
+~/.virtualenvs/orph/bin/python ui.py    # Legacy questionary CLI menu
+```
 
-   ```bash
-   python sync.py
-   ```
+## Verification
 
-2. **Authenticate with YouTube Music**: Upon running the application for the first time, you'll be prompted to authenticate with your YouTube Music account. Follow the on-screen instructions to complete the authentication process.
-
-3. **Select Playlists to Sync**: After authentication, Orpheus will display a list of your YouTube Music playlists. Use the interface to select the playlists you wish to download.
-
-4. **Download Process**: Once you've made your selections, Orpheus will begin downloading the chosen playlists to your local machine. The downloaded files will be organized accordingly.
-
-## Contributing
-
-Contributions to Orpheus are welcome! If you have suggestions for improvements or encounter any issues, please consider contributing:
-
-1. **Fork the Repository**: Click on the 'Fork' button at the top right of the [Orpheus GitHub page](https://github.com/norbeyandresg/orpheus).
-
-2. **Create a New Branch**: In your forked repository, create a new branch for your feature or fix:
-
-   ```bash
-   git checkout -b feature-or-fix-name
-   ```
-
-3. **Make Your Changes**: Implement your feature or fix in your branch.
-
-4. **Commit Your Changes**: Commit your changes with a descriptive message:
-
-   ```bash
-   git commit -m "Description of the feature or fix"
-   ```
-
-5. **Push to GitHub**: Push your changes to your forked repository:
-
-   ```bash
-   git push origin feature-or-fix-name
-   ```
-
-6. **Submit a Pull Request**: Go to the original Orpheus repository and submit a pull request detailing your changes.
+```bash
+~/.virtualenvs/orph/bin/python -m unittest discover -s tests -v
+~/.virtualenvs/orph/bin/ruff check --select E9,F .
+```
 
 ## License
 
-Orpheus is licensed under the [MIT License](LICENSE). Feel free to use, modify, and distribute this software in accordance with the license terms.
-
-
+Orpheus is licensed under the [MIT License](LICENSE).

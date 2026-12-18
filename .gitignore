@@ -189,5 +189,9 @@ cython_debug/
 # PyPI configuration file
 .pypirc
 
-# Orpheus combined-playlist registry (local state)
+# Orpheus combined-playlist and device registries (local state)
 blends.json
+devices.json
+.pkg_update_state.json
+macos/.build/
+macos/.swiftpm/

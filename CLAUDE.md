@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Orpheus syncs a YouTube Music library to local audio files and `.m3u8` playlists. It pulls playlists from YT Music, downloads tracks with `yt-dlp`, tags them via `beets`, writes playlist files for three different players, and can mix downloaded playlists into "blends." A recently added feature pulls weekly discovery playlists from ListenBrainz.
+Orpheus syncs a YouTube Music library to local audio files and `.m3u8` playlists. It pulls playlists from YT Music, downloads tracks with `yt-dlp`, tags them via `beets`, stores one canonical set of playlist files, can translate/sync them for external DAPs/players, and can mix downloaded playlists into "blends." A recently added feature pulls weekly discovery playlists from ListenBrainz.
 
 ## Environment & commands
 
@@ -30,17 +30,14 @@ There is no linter config beyond a stray `.ruff_cache`; don't assume ruff is wir
 **The sync pipeline** (see `sync.py` for the canonical sequence per playlist):
 `get_playlist_details` → `download_playlist_tracks` → `cleanup_missing_tracks_from_playlist` → `create_m3u8_playlist_file`. After all playlists, blends are regenerated via `update_local_blend`, then `cleanup_removed_playlists` deletes anything no longer upstream (but never deletes a registered blend).
 
-**The three-variant `.m3u8` model is central and easy to get wrong.** Every playlist is written to *three* directories, identical except for the audio path prefix each line points at — because the same library is consumed by three players on different mounts:
-- `fiio` → prefix `M3U8_BASE_PATH` (e.g. an SD card path like `/storage/external_sd/Music`)
-- `library` → prefix `LIBRARY_PATH` (local download dir)
-- `navidrone` → its own prefix
-Files are named `<videoId>.mp3`; the YouTube videoId is the stable identity for a track everywhere (download archive, m3u8 lines, de-dup). Any code that writes or edits playlists must keep all three variants in sync — `create_m3u8_playlist_file`, `combine_local_playlists`, and `remove_playlist` all loop over the three paths for this reason.
+**Single-source `.m3u8` + on-demand translation.** Every playlist is stored once in `PLAYLISTS_PATH` (default `~/Music/Playlists`), referencing `LIBRARY_PATH/<videoId>.mp3`. When syncing or translating to a connected device/DAP or player folder (`sync_to_device`, `translate_playlists`, `translate_device_playlists`), paths are rewritten on the fly with that target's `audio_prefix`.
+Files are named `<videoId>.mp3`; the YouTube videoId is the stable identity for a track everywhere (download archive, m3u8 lines, de-dup).
 
-**Blends** are saved playlists composed from already-downloaded local playlists. The registry is `blends.json` (`{name: {"sources": [...]}}`). `combine_local_playlists` parses the source `.m3u8` files, merges + de-dups by videoId (first-seen order), and writes the three variants. Blends are *derived* — they're never downloaded directly and are regenerated from sources on every sync. `cleanup_removed_playlists` checks the registry so a blend survives even when it has no upstream YT Music equivalent.
+**Blends** are saved playlists composed from already-downloaded local playlists. The registry is `blends.json` (`{name: {"sources": [...]}}`). `combine_local_playlists` parses the source `.m3u8` files, merges + de-dups by videoId (first-seen order), and writes the canonical blend `.m3u8`. Blends are *derived* — they're never downloaded directly and are regenerated from sources on every sync. `cleanup_removed_playlists` checks the registry so a blend survives even when it has no upstream YT Music equivalent.
 
 **Download/tagging** runs through `yt-dlp` (`get_ydl_opts` + `download_playlist_tracks`), with `BeetsPostProcessor` (in `postprocessors.py`) shelling out to `beets` for metadata after each download. `download_archive.txt` (in `LIBRARY_PATH`) lets yt-dlp skip already-downloaded tracks.
 
-**Two distinct "remove" operations** (don't conflate them): `remove_playlist` deletes only the `.m3u8` files (+ blend registry entry), leaving the `.mp3` audio on disk; `remove_playlist_downloads` deletes the audio *and* the `.m3u8` files, but first protects any videoId still referenced by another local playlist/blend so it won't break them. Because videoIds are shared across playlists/blends, never delete an audio file without checking the other `.m3u8` files first.
+**Two distinct "remove" operations** (don't conflate them): `remove_playlist` deletes only the `.m3u8` file (+ blend registry entry), leaving the `.mp3` audio on disk; `remove_playlist_downloads` deletes the audio *and* the `.m3u8` file, but first protects any videoId still referenced by another local playlist/blend so it won't break them. Because videoIds are shared across playlists/blends, never delete an audio file without checking the other `.m3u8` files first.
 
 **Weekly discovery → Discovery playlist.** `get_listenbrainz_weekly_discovery` hits the public API at `https://api.listenbrainz.org/1`: list `…/user/<user>/playlists/createdfor`, pick the newest playlist whose `source_patch == "weekly-exploration"`, then fetch `…/playlist/<mbid>` for tracks (the listing endpoint omits them). It returns title/week/mbid/tracks plus `is_current`/`current_week` (computed against this week's Monday, since the fetched playlist can lag if ListenBrainz hasn't regenerated yet). Username defaults to `tom-bombadil`, override with `LISTENBRAINZ_USER`.
 
@@ -59,4 +56,4 @@ The TUI "Sync weekly discovery" action then offers to **overwrite a YouTube Musi
 
 - **Commit straight to `main`. Never create a branch in this repo.**
 - Secrets/auth live as untracked files in the repo root: `browser.json` (YT Music session), `cookies.txt` (yt-dlp bot-detection bypass), `oauth.json`, `g-creds.json`. Treat them as present-but-private; don't read or echo their contents.
-- Config is via `.env` (loaded by `python-dotenv`): `YTM_CLIENT_ID/SECRET`, `LIBRARY_PATH`, `M3U8_BASE_PATH`, the three `*_PLAYLIST_PATH` vars, `BEETS_PATH`, `BLENDS_PATH`, `LISTENBRAINZ_USER`.
+- Config is via `.env` (loaded by `python-dotenv`): `YTM_CLIENT_ID/SECRET`, `LIBRARY_PATH`, `PLAYLISTS_PATH`, `BEETS_PATH`, `BLENDS_PATH`, `DEVICES_PATH`, `LISTENBRAINZ_USER`, `DISCOVERY_PLAYLIST_NAME`, `AUTO_UPDATE_PACKAGES`.

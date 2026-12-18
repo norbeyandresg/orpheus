@@ -4,42 +4,14 @@ import tempfile
 import yaml
 from dotenv import load_dotenv
 from yt_dlp import postprocessor
-import eyed3
 from typing import Tuple, List, Dict
 from logger_setup import setup_logger
 
 # Initialize logger
 logger = setup_logger("OrpheusPP")
 
-# load environment variables
-load_dotenv()
-
-
-class AddTrackMetadataPP(postprocessor.PostProcessor):
-    def run(self, information: Dict) -> Tuple[List, Dict]:
-        # set library path
-        self.library_path = os.environ.get("LIBRARY_PATH", "./downloads")
-        logger.info(f"Injecting metadata for track {information.get('id')}")
-
-        audiofile = eyed3.load(f"{self.library_path}/{information.get('id')}.mp3")
-
-        # ensure audio file is loaded
-        assert audiofile, "no audio file loaded"
-
-        if audiofile.tag is None:
-            audiofile.initTag()
-
-        # ensure audio file have tag
-        assert audiofile.tag, "audio file have no tag info"
-
-        # Add basic tags
-        audiofile.tag.title = information.get("title")
-        audiofile.tag.album = information.get("album")
-        audiofile.tag.artist = information.get("artists", [""])[0]
-
-        audiofile.tag.save()
-
-        return [], information
+# load environment variables from project root
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 
 class BeetsPostProcessor(postprocessor.PostProcessor):

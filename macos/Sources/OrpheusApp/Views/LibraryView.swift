@@ -1,0 +1,1230 @@
+import AppKit
+import SwiftUI
+
+struct LibraryView: View {
+    @Bindable var store: AppStore
+    let blendsOnly: Bool
+
+    @State private var openedPlaylistName: String?
+    @State private var selectedPlaylistNames: Set<String> = []
+    @State private var searchText: String = ""
+    @State private var trackFilter: String = ""
+    @State private var showingSyncSheet = false
+    @State private var showingBlendSheet = false
+    @State private var dedupTarget: DedupTarget?
+    @State private var confirmFullSync = false
+    @State private var pendingRemoval: (name: String, deleteDownloads: Bool)?
+
+    private var basePlaylists: [LocalPlaylist] {
+        blendsOnly ? store.blends : store.standardPlaylists
+    }
+
+    private var filteredPlaylists: [LocalPlaylist] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return basePlaylists }
+        return basePlaylists.filter {
+            $0.name.lowercased().contains(q)
+                || $0.sources.joined(separator: " ").lowercased().contains(q)
+        }
+    }
+
+    private var openedPlaylist: LocalPlaylist? {
+        guard let name = openedPlaylistName else { return nil }
+        return basePlaylists.first(where: { $0.name == name })
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            libraryHeader
+
+            if let playlist = openedPlaylist {
+                PlaylistDetailView(
+                    store: store,
+                    playlist: playlist,
+                    trackFilter: trackFilter,
+                    onBack: {
+                        searchText = ""
+                        trackFilter = ""
+                        openedPlaylistName = nil
+                    },
+                    onDeduplicate: {
+                        dedupTarget = DedupTarget(playlists: [playlist.name])
+                    },
+                    onRemove: { deleteDownloads in
+                        pendingRemoval = (playlist.name, deleteDownloads)
+                    }
+                )
+            } else {
+                playlistGridView
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .sheet(isPresented: $showingSyncSheet) {
+            UpstreamSyncSheet(store: store)
+        }
+        .sheet(isPresented: $showingBlendSheet) {
+            CreateBlendSheet(store: store)
+        }
+        .sheet(item: $dedupTarget) { target in
+            DeduplicateSheet(store: store, target: target)
+        }
+        .confirmationDialog(
+            "Sync all upstream playlists?",
+            isPresented: $confirmFullSync,
+            titleVisibility: .visible
+        ) {
+            Button("Full Sync") {
+                Task { await store.runSync(all: true) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Downloads new tracks, prunes removed tracks, and updates all blends.")
+        }
+        .confirmationDialog(
+            pendingRemoval?.deleteDownloads == true
+                ? "Delete audio & playlist files for '\(pendingRemoval?.name ?? "")'?"
+                : "Remove '\(pendingRemoval?.name ?? "")' playlist files?",
+            isPresented: Binding(
+                get: { pendingRemoval != nil },
+                set: { if !$0 { pendingRemoval = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button(
+                pendingRemoval?.deleteDownloads == true ? "Delete Audio & Files" : "Remove Files",
+                role: .destructive
+            ) {
+                if let item = pendingRemoval {
+                    pendingRemoval = nil
+                    if openedPlaylistName == item.name {
+                        openedPlaylistName = nil
+                    }
+                    Task {
+                        await store.removePlaylist(name: item.name, deleteDownloads: item.deleteDownloads)
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                pendingRemoval = nil
+            }
+        } message: {
+            if pendingRemoval?.deleteDownloads == true {
+                Text("Tracks shared with other playlists or blends will be kept automatically.")
+            } else {
+                Text("Removes the .m3u8 files locally and keeps downloaded .mp3 files.")
+            }
+        }
+        .onChange(of: blendsOnly) {
+            openedPlaylistName = nil
+            selectedPlaylistNames.removeAll()
+            searchText = ""
+            trackFilter = ""
+        }
+    }
+
+    private var libraryHeader: some View {
+        OrpheusPageHeader(
+            openedPlaylist?.name ?? (blendsOnly ? "Blends" : "Library"),
+            subtitle: openedPlaylist == nil
+                ? "\(basePlaylists.count) " + (blendsOnly ? "blend(s)" : "playlist(s)")
+                : nil,
+            leading: {
+                if openedPlaylist != nil {
+                    OrpheusHeaderIconButton(
+                        systemImage: "chevron.left",
+                        helpText: "Back to playlists grid"
+                    ) {
+                        searchText = ""
+                        trackFilter = ""
+                        openedPlaylistName = nil
+                    }
+                }
+            },
+            actions: {
+                OrpheusSearchField(
+                    text: openedPlaylist == nil ? $searchText : $trackFilter,
+                    prompt: openedPlaylist == nil
+                        ? (blendsOnly ? "Filter blends" : "Filter playlists")
+                        : "Filter tracks"
+                )
+
+                OrpheusHeaderIconButton(
+                    systemImage: "arrow.clockwise",
+                    helpText: "Refresh local playlists, upstream counts, and devices (⌘R)",
+                    isDisabled: store.isLoading || store.activeProgress != nil
+                ) {
+                    Task { await store.refreshState(includeUpstream: true) }
+                }
+
+                if let pl = openedPlaylist {
+                    if pl.is_blend {
+                        OrpheusHeaderIconButton(
+                            systemImage: "arrow.triangle.2.circlepath",
+                            helpText: "Regenerate '\(pl.name)' from its source playlists",
+                            isDisabled: store.activeProgress != nil,
+                            isAccent: true
+                        ) {
+                            Task { await store.updateBlend(name: pl.name) }
+                        }
+                    } else {
+                        OrpheusHeaderIconButton(
+                            systemImage: "arrow.down.circle",
+                            helpText: "Download & sync '\(pl.name)' from YouTube Music",
+                            isDisabled: store.activeProgress != nil,
+                            isAccent: true
+                        ) {
+                            Task { await store.runSync(all: false, titles: [pl.name]) }
+                        }
+                    }
+                } else if !selectedPlaylistNames.isEmpty {
+                    let count = selectedPlaylistNames.count
+                    Button {
+                        selectedPlaylistNames.removeAll()
+                    } label: {
+                        Label("Clear", systemImage: "xmark.circle")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Clear selected playlists")
+
+                    if blendsOnly {
+                        Button {
+                            let names = Array(selectedPlaylistNames)
+                            selectedPlaylistNames.removeAll()
+                            Task {
+                                for n in names {
+                                    await store.updateBlend(name: n)
+                                }
+                            }
+                        } label: {
+                            Label("Update (\(count))", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        .buttonStyle(OrpheusPrimaryButtonStyle())
+                        .disabled(store.activeProgress != nil)
+                        .help("Regenerate the \(count) selected blend(s)")
+                    } else {
+                        Button {
+                            let names = Array(selectedPlaylistNames)
+                            selectedPlaylistNames.removeAll()
+                            dedupTarget = DedupTarget(playlists: names)
+                        } label: {
+                            Label("Deduplicate", systemImage: "scissors")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(store.activeProgress != nil)
+                        .help("Remove duplicate tracks locally and on YouTube Music for selected playlists")
+
+                        Button {
+                            let names = Array(selectedPlaylistNames)
+                            selectedPlaylistNames.removeAll()
+                            Task { await store.runSync(all: false, titles: names) }
+                        } label: {
+                            Label("Download (\(count))", systemImage: "arrow.down.circle.fill")
+                        }
+                        .buttonStyle(OrpheusPrimaryButtonStyle())
+                        .disabled(store.activeProgress != nil)
+                        .help("Download & sync the \(count) selected playlist(s) from YouTube Music")
+                    }
+                } else if blendsOnly {
+                    OrpheusHeaderIconButton(
+                        systemImage: "plus",
+                        helpText: "Combine two or more local playlists into a blend",
+                        isDisabled: store.standardPlaylists.count < 2 || store.activeProgress != nil,
+                        isAccent: true
+                    ) {
+                        showingBlendSheet = true
+                    }
+                } else {
+                    OrpheusHeaderIconButton(
+                        systemImage: "scissors",
+                        helpText: "Scan & remove duplicate tracks locally and on YouTube Music",
+                        isDisabled: basePlaylists.isEmpty || store.activeProgress != nil
+                    ) {
+                        dedupTarget = DedupTarget(playlists: nil)
+                    }
+
+                    OrpheusHeaderIconButton(
+                        systemImage: "arrow.down.circle",
+                        helpText: "Browse YouTube Music playlists to download",
+                        isDisabled: store.activeProgress != nil
+                    ) {
+                        showingSyncSheet = true
+                    }
+
+                    OrpheusHeaderIconButton(
+                        systemImage: "arrow.triangle.2.circlepath.circle",
+                        helpText: "Sync all upstream playlists and update blends",
+                        isDisabled: store.activeProgress != nil
+                    ) {
+                        confirmFullSync = true
+                    }
+                }
+            }
+        )
+    }
+
+    private var playlistGridView: some View {
+        Group {
+            if basePlaylists.isEmpty {
+                ContentUnavailableView(
+                    blendsOnly ? "No Blends" : "No Playlists",
+                    systemImage: blendsOnly ? "sparkles.rectangle.stack" : "music.note.list",
+                    description: Text(
+                        blendsOnly
+                            ? "Combine two or more playlists into a blend."
+                            : "Run Sync Playlists or Full Sync to download from YouTube Music."
+                    )
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if filteredPlaylists.isEmpty {
+                ContentUnavailableView.search(text: searchText)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 165, maximum: 205), spacing: 22)],
+                        spacing: 24
+                    ) {
+                        ForEach(filteredPlaylists) { playlist in
+                            PlaylistTileCard(
+                                playlist: playlist,
+                                libraryPath: store.libraryPath,
+                                upstreamCount: store.upstreamCount(for: playlist.name),
+                                isSelected: selectedPlaylistNames.contains(playlist.name),
+                                selectionActive: !selectedPlaylistNames.isEmpty,
+                                onToggleSelect: {
+                                    if selectedPlaylistNames.contains(playlist.name) {
+                                        selectedPlaylistNames.remove(playlist.name)
+                                    } else {
+                                        selectedPlaylistNames.insert(playlist.name)
+                                    }
+                                },
+                                onOpen: {
+                                    searchText = ""
+                                    openedPlaylistName = playlist.name
+                                },
+                                onSyncPlaylist: {
+                                    Task { await store.runSync(all: false, titles: [playlist.name]) }
+                                },
+                                onUpdateBlend: {
+                                    Task { await store.updateBlend(name: playlist.name) }
+                                },
+                                onDeduplicate: {
+                                    dedupTarget = DedupTarget(playlists: [playlist.name])
+                                },
+                                onRemove: { deleteDownloads in
+                                    pendingRemoval = (playlist.name, deleteDownloads)
+                                }
+                            )
+                        }
+                    }
+                    .padding(24)
+                }
+            }
+        }
+    }
+}
+
+private struct SyncStatusBadge: View {
+    let status: PlaylistSyncStatus
+    var compact: Bool = true
+
+    private var symbolName: String {
+        switch status {
+        case .notSynced: "arrow.down.circle"
+        case .partiallySynced: "circle.lefthalf.filled"
+        case .fullSynced: "checkmark.circle.fill"
+        }
+    }
+
+    private var tint: Color {
+        switch status {
+        case .notSynced: Color.white.opacity(0.75)
+        case .partiallySynced: Color.orange
+        case .fullSynced: OrpheusTheme.emerald
+        }
+    }
+
+    private var helpText: String {
+        switch status {
+        case .notSynced(let total):
+            "Not synced — 0/\(total) track(s) downloaded locally"
+        case .partiallySynced(let synced, let total):
+            "Partially synced — \(synced)/\(total) track(s) downloaded locally"
+        case .fullSynced(let total):
+            "Full synced — all \(total) track(s) downloaded locally"
+        }
+    }
+
+    var body: some View {
+        Group {
+            if compact {
+                Image(systemName: symbolName)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 24, height: 24)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay(
+                        Circle()
+                            .strokeBorder(tint.opacity(0.35), lineWidth: 0.75)
+                    )
+            } else {
+                Label(status.label, systemImage: symbolName)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(tint)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(tint.opacity(0.14), in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(tint.opacity(0.30), lineWidth: 0.75)
+                    )
+            }
+        }
+        .help(helpText)
+    }
+}
+
+private struct PlaylistTileCard: View {
+    let playlist: LocalPlaylist
+    let libraryPath: String
+    let upstreamCount: Int?
+    let isSelected: Bool
+    let selectionActive: Bool
+    let onToggleSelect: () -> Void
+    let onOpen: () -> Void
+    let onSyncPlaylist: () -> Void
+    let onUpdateBlend: () -> Void
+    let onDeduplicate: () -> Void
+    let onRemove: (Bool) -> Void
+
+    @State private var isHovered = false
+
+    private var syncStatus: PlaylistSyncStatus {
+        playlist.syncStatus(upstreamCount: upstreamCount)
+    }
+
+    private var subtitleText: String {
+        let dur = playlist.formattedTotalDuration
+        let prefix: String
+        switch syncStatus {
+        case .notSynced(let total):
+            prefix = "0/\(total) synced"
+        case .partiallySynced(let synced, let total):
+            prefix = "\(synced)/\(total) synced"
+        case .fullSynced(let total):
+            prefix = "\(total) " + (total == 1 ? "track" : "tracks")
+        }
+        return dur.isEmpty ? prefix : "\(prefix) · \(dur)"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ZStack(alignment: .topLeading) {
+                Button(action: onOpen) {
+                    ZStack(alignment: .topTrailing) {
+                        PlaylistArtworkView(
+                            playlist: playlist,
+                            libraryPath: libraryPath,
+                            cornerRadius: 12
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(
+                                    isSelected
+                                        ? AnyShapeStyle(OrpheusTheme.brandGradient)
+                                        : AnyShapeStyle(Color.white.opacity(isHovered ? 0.16 : 0.08)),
+                                    lineWidth: isSelected ? 2.5 : 0.75
+                                )
+                        )
+                        .scaleEffect(isHovered ? 1.02 : 1.0)
+                        .animation(.easeOut(duration: 0.15), value: isHovered)
+
+                        HStack(spacing: 5) {
+                            if playlist.is_blend {
+                                Label("Blend", systemImage: "sparkles")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(OrpheusTheme.cyan)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                                    .overlay(
+                                        Capsule()
+                                            .strokeBorder(OrpheusTheme.cyan.opacity(0.35), lineWidth: 0.75)
+                                    )
+                            }
+                            SyncStatusBadge(status: syncStatus, compact: true)
+                        }
+                        .padding(8)
+                    }
+                }
+                .buttonStyle(.plain)
+
+                if isSelected || selectionActive || isHovered {
+                    Button(action: onToggleSelect) {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 20, weight: .semibold))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(
+                                isSelected ? Color(red: 0.03, green: 0.08, blue: 0.10) : Color.white.opacity(0.9),
+                                isSelected ? OrpheusTheme.cyan : Color.black.opacity(0.50)
+                            )
+                            .padding(8)
+                    }
+                    .buttonStyle(.plain)
+                    .help(isSelected ? "Deselect \(playlist.name)" : "Select \(playlist.name) for download")
+                }
+            }
+
+            Button(action: onOpen) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(playlist.name)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text(subtitleText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    if playlist.is_blend && !playlist.sources.isEmpty {
+                        Text(playlist.sources.joined(separator: " + "))
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .contextMenu {
+            Button("Open Playlist") { onOpen() }
+            Button(isSelected ? "Deselect" : "Select") { onToggleSelect() }
+            if playlist.is_blend {
+                Button("Update Blend") { onUpdateBlend() }
+            } else {
+                Button("Download / Sync Playlist") { onSyncPlaylist() }
+            }
+            Button("Remove Duplicates…") { onDeduplicate() }
+            Divider()
+            Button("Remove Playlist Files") { onRemove(false) }
+            Button("Delete Audio & Playlist", role: .destructive) { onRemove(true) }
+        }
+        .help("\(playlist.name) (\(subtitleText)) — click to open")
+    }
+}
+
+private struct PlaylistDetailView: View {
+    @Bindable var store: AppStore
+    let playlist: LocalPlaylist
+    let trackFilter: String
+    let onBack: () -> Void
+    let onDeduplicate: () -> Void
+    let onRemove: (Bool) -> Void
+
+    private var filteredIndexedTracks: [(offset: Int, element: TrackItem)] {
+        let q = trackFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let indexed = Array(playlist.tracks.enumerated())
+        guard !q.isEmpty else { return indexed }
+        return indexed.filter {
+            $0.element.displayTitle.lowercased().contains(q)
+                || ($0.element.videoId?.lowercased().contains(q) ?? false)
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 20) {
+                PlaylistArtworkView(
+                    playlist: playlist,
+                    libraryPath: store.libraryPath,
+                    cornerRadius: 14
+                )
+                .frame(width: 124, height: 124)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    if playlist.is_blend {
+                        Text("BLEND")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(playlist.name)
+                        .font(.title.weight(.bold))
+                        .lineLimit(2)
+                    let dur = playlist.formattedTotalDuration
+                    HStack(spacing: 10) {
+                        Text("\(playlist.tracks.count) tracks" + (dur.isEmpty ? "" : " · \(dur)"))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        SyncStatusBadge(
+                            status: playlist.syncStatus(upstreamCount: store.upstreamCount(for: playlist.name)),
+                            compact: false
+                        )
+                    }
+                    if playlist.is_blend && !playlist.sources.isEmpty {
+                        Text("Sources: \(playlist.sources.joined(separator: ", "))")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+
+                Spacer()
+
+                if playlist.is_blend {
+                    Button {
+                        Task { await store.updateBlend(name: playlist.name) }
+                    } label: {
+                        Label("Update", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                    .disabled(store.activeProgress != nil)
+                    .help("Regenerate '\(playlist.name)' from its source playlists")
+                } else {
+                    Button {
+                        onDeduplicate()
+                    } label: {
+                        Label("Deduplicate", systemImage: "scissors")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(store.activeProgress != nil)
+                    .help("Remove duplicate tracks locally and on YouTube Music")
+
+                    Button {
+                        Task { await store.runSync(all: false, titles: [playlist.name]) }
+                    } label: {
+                        Label("Download", systemImage: "arrow.down.circle")
+                    }
+                    .buttonStyle(OrpheusPrimaryButtonStyle())
+                    .disabled(store.activeProgress != nil)
+                    .help("Download & sync '\(playlist.name)' from YouTube Music")
+                }
+
+                Menu {
+                    Button("Back to Grid") { onBack() }
+                    Button("Remove Duplicates…") { onDeduplicate() }
+                    Divider()
+                    Button("Remove Playlist Files") { onRemove(false) }
+                    Button("Delete Audio & Playlist", role: .destructive) { onRemove(true) }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.title3)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Playlist actions")
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 18)
+            .overlay(alignment: .bottom) { Divider() }
+
+            if filteredIndexedTracks.isEmpty {
+                ContentUnavailableView.search(text: trackFilter)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(filteredIndexedTracks, id: \.offset) { _, track in
+                    HStack(spacing: 12) {
+                        TrackThumbnailView(
+                            videoId: track.videoId,
+                            libraryPath: store.libraryPath
+                        )
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(track.displayTitle)
+                                .font(.body)
+                                .lineLimit(1)
+                            if let vid = track.videoId {
+                                Text(vid)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                        Spacer()
+                        Image(systemName: track.isSynced ? "checkmark.circle.fill" : "arrow.down.circle")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(track.isSynced ? OrpheusTheme.emerald : Color.orange)
+                            .help(
+                                track.isSynced
+                                    ? "Synced locally (\(track.videoId ?? "track").mp3 on disk)"
+                                    : "Not synced locally — audio missing from Library"
+                            )
+                        Text(track.formattedDuration)
+                            .font(.callout.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .frame(minWidth: 42, alignment: .trailing)
+                    }
+                    .padding(.vertical, 2)
+                    .contextMenu {
+                        if let vid = track.videoId {
+                            let fileURL = URL(fileURLWithPath: store.libraryPath)
+                                .appendingPathComponent("\(vid).mp3")
+                            Button("Reveal Audio in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                            }
+                            .disabled(!FileManager.default.fileExists(atPath: fileURL.path))
+                        }
+                    }
+                }
+                .listStyle(.inset)
+                .scrollContentBackground(.hidden)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}
+
+private struct UpstreamSyncSheet: View {
+    @Bindable var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedIDs: Set<String> = []
+    @State private var searchText: String = ""
+    @State private var loading = true
+
+    private var filteredUpstream: [UpstreamPlaylist] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return store.upstreamPlaylists }
+        return store.upstreamPlaylists.filter { $0.title.lowercased().contains(q) }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Select Playlists to Download")
+                    .font(.headline)
+                Spacer()
+                if loading {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button("Select All") {
+                        selectedIDs = Set(filteredUpstream.compactMap(\.playlistId))
+                    }
+                    .controlSize(.small)
+                    .help("Select all visible playlists")
+                    Button("Clear") {
+                        selectedIDs.removeAll()
+                    }
+                    .controlSize(.small)
+                    .disabled(selectedIDs.isEmpty)
+                    .help("Clear playlist selection")
+                }
+            }
+            .padding(16)
+            .overlay(alignment: .bottom) { Divider() }
+
+            if loading && store.upstreamPlaylists.isEmpty {
+                Spacer()
+                ProgressView("Loading upstream playlists…")
+                Spacer()
+            } else if let err = store.upstreamError {
+                Spacer()
+                ContentUnavailableView {
+                    Label("YouTube Music Unavailable", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(err)
+                } actions: {
+                    HStack(spacing: 12) {
+                        Button("Retry") {
+                            loading = true
+                            Task {
+                                _ = await store.fetchUpstreamPlaylists()
+                                loading = false
+                            }
+                        }
+                        SettingsLink {
+                            Text("Open Settings (⌘,)")
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                }
+                Spacer()
+            } else if store.upstreamPlaylists.isEmpty {
+                Spacer()
+                ContentUnavailableView(
+                    "No Upstream Playlists",
+                    systemImage: "music.note.list",
+                    description: Text("No playlists were returned from your YouTube Music library.")
+                )
+                Spacer()
+            } else {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField("Filter upstream playlists", text: $searchText)
+                        .textFieldStyle(.plain)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .overlay(alignment: .bottom) { Divider() }
+
+                if filteredUpstream.isEmpty {
+                    Spacer()
+                    ContentUnavailableView.search(text: searchText)
+                    Spacer()
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 2) {
+                            ForEach(filteredUpstream) { pl in
+                                let pid = pl.playlistId ?? ""
+                                let isSelected = !pid.isEmpty && selectedIDs.contains(pid)
+                                Button {
+                                    guard !pid.isEmpty else { return }
+                                    if isSelected {
+                                        selectedIDs.remove(pid)
+                                    } else {
+                                        selectedIDs.insert(pid)
+                                    }
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                            .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                                        Text(pl.title)
+                                            .foregroundStyle(.primary)
+                                        if pl.ignored {
+                                            Text("ignored by full sync")
+                                                .font(.caption2)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(.quaternary, in: Capsule())
+                                        }
+                                        Spacer()
+                                        let localMatch = store.standardPlaylists.first {
+                                            let a = $0.name.lowercased()
+                                            let b = pl.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                                            let bSafe = b.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "\\", with: "_")
+                                            return a == b || a == bSafe
+                                        }
+                                        let rowStatus: PlaylistSyncStatus = localMatch?.syncStatus(upstreamCount: pl.count)
+                                            ?? .notSynced(total: pl.count ?? 0)
+                                        SyncStatusBadge(status: rowStatus, compact: true)
+                                        if let count = pl.count {
+                                            Text("\(count)")
+                                                .font(.caption.monospacedDigit())
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        isSelected ? Color.accentColor.opacity(0.10) : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    )
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(pid.isEmpty)
+                            }
+                        }
+                        .padding(8)
+                    }
+                }
+            }
+
+            HStack {
+                Text("\(selectedIDs.count) selected")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .help("Close without syncing")
+                Button("Download Selected") {
+                    let ids = Array(selectedIDs)
+                    dismiss()
+                    Task { await store.runSync(all: false, ids: ids) }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(selectedIDs.isEmpty)
+                .help("Download and sync the selected playlists")
+            }
+            .padding(16)
+            .overlay(alignment: .top) { Divider() }
+        }
+        .frame(width: 500, height: 460)
+        .task {
+            _ = await store.fetchUpstreamPlaylists()
+            loading = false
+        }
+    }
+}
+
+private struct CreateBlendSheet: View {
+    @Bindable var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String = ""
+    @State private var selectedSources: Set<String> = []
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("New Blend")
+                    .font(.headline)
+                Spacer()
+            }
+            .padding(16)
+            .overlay(alignment: .bottom) { Divider() }
+
+            Form {
+                TextField("Blend Name", text: $name)
+                Section("Source Playlists (pick 2 or more)") {
+                    ForEach(store.standardPlaylists) { pl in
+                        Toggle(pl.name, isOn: Binding(
+                            get: { selectedSources.contains(pl.name) },
+                            set: { on in
+                                if on { selectedSources.insert(pl.name) } else { selectedSources.remove(pl.name) }
+                            }
+                        ))
+                    }
+                }
+            }
+            .formStyle(.grouped)
+
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Create Blend") {
+                    let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let sources = store.standardPlaylists.map(\.name).filter { selectedSources.contains($0) }
+                    dismiss()
+                    Task { await store.createBlend(name: cleanName, sources: sources) }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || selectedSources.count < 2)
+            }
+            .padding(16)
+            .overlay(alignment: .top) { Divider() }
+        }
+        .frame(width: 440, height: 420)
+    }
+}
+
+private struct DedupTarget: Identifiable {
+    let id = UUID()
+    let playlists: [String]?
+}
+
+private struct DeduplicateSheet: View {
+    @Bindable var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+    let target: DedupTarget
+
+    @State private var matchTitleArtist = true
+    @State private var matchVersions = true
+    @State private var expandedGroups: Set<String> = []
+    @State private var scanning = true
+    @State private var applying = false
+    @State private var report: DeduplicateReport?
+
+    private var playlistsWithDuplicates: [DeduplicateItem] {
+        (report?.results ?? []).filter { $0.local_removed > 0 || $0.upstream_removed > 0 }
+    }
+
+    private var totalFound: Int {
+        guard let report else { return 0 }
+        return max(report.total_local_removed, report.total_upstream_removed)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Remove Duplicates")
+                        .font(.headline)
+                    Text(target.playlists?.joined(separator: ", ") ?? "All local playlists & YouTube Music")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                if scanning || applying {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            .padding(16)
+            .overlay(alignment: .bottom) { Divider() }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("Match identical title & artist across uploads", isOn: $matchTitleArtist)
+                    .disabled(scanning || applying)
+                Toggle("Match different versions & naming conventions (e.g. Remastered, Acoustic, Official Video)", isOn: $matchVersions)
+                    .disabled(scanning || applying || !matchTitleArtist)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .overlay(alignment: .bottom) { Divider() }
+
+            if scanning {
+                VStack(spacing: 10) {
+                    ProgressView()
+                    Text("Scanning local and upstream playlists…")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let report {
+                if playlistsWithDuplicates.isEmpty {
+                    ContentUnavailableView(
+                        "No Duplicates Found",
+                        systemImage: "checkmark.seal.fill",
+                        description: Text("Scanned \(report.playlists_processed) playlist(s) locally and on YouTube Music.")
+                    )
+                } else {
+                    List {
+                        ForEach(playlistsWithDuplicates) { item in
+                            Section {
+                                ForEach(item.duplicate_groups) { group in
+                                    let rowKey = "\(item.playlist)::\(group.group_id)"
+                                    let isExpanded = expandedGroups.contains(rowKey)
+                                    let hasVersionMatch = group.duplicates.contains { $0.reason.contains("version") }
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        Button {
+                                            withAnimation(.snappy(duration: 0.16)) {
+                                                if isExpanded {
+                                                    expandedGroups.remove(rowKey)
+                                                } else {
+                                                    expandedGroups.insert(rowKey)
+                                                }
+                                            }
+                                        } label: {
+                                            HStack(spacing: 10) {
+                                                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                                    .font(.caption.weight(.semibold))
+                                                    .foregroundStyle(.secondary)
+                                                    .frame(width: 14)
+
+                                                TrackThumbnailView(
+                                                    videoId: group.kept.videoId.isEmpty ? nil : group.kept.videoId,
+                                                    libraryPath: store.libraryPath
+                                                )
+
+                                                VStack(alignment: .leading, spacing: 2) {
+                                                    Text(group.kept.title)
+                                                        .font(.body.weight(.medium))
+                                                        .lineLimit(1)
+                                                    HStack(spacing: 6) {
+                                                        if !group.kept.artist.isEmpty {
+                                                            Text(group.kept.artist)
+                                                                .foregroundStyle(.secondary)
+                                                        }
+                                                        if !group.kept.duration.isEmpty && group.kept.duration != "—" {
+                                                            Text("· \(group.kept.duration)")
+                                                                .foregroundStyle(.secondary)
+                                                        }
+                                                        Text("· \(group.duplicates.count + 1) entries")
+                                                            .foregroundStyle(.tertiary)
+                                                    }
+                                                    .font(.caption)
+                                                    .lineLimit(1)
+                                                }
+
+                                                Spacer()
+
+                                                if let firstReason = group.duplicates.first?.reason {
+                                                    Text(firstReason)
+                                                        .font(.caption2.weight(.medium))
+                                                        .padding(.horizontal, 6)
+                                                        .padding(.vertical, 2)
+                                                        .background(
+                                                            (hasVersionMatch || firstReason.contains("title") ? Color.orange : OrpheusTheme.cyan)
+                                                                .opacity(0.16),
+                                                            in: Capsule()
+                                                        )
+                                                        .foregroundStyle(
+                                                            hasVersionMatch || firstReason.contains("title") ? .orange : OrpheusTheme.cyan
+                                                        )
+                                                }
+
+                                                Text("-\(group.duplicates.count)")
+                                                    .font(.caption2.weight(.bold).monospacedDigit())
+                                                    .padding(.horizontal, 7)
+                                                    .padding(.vertical, 2)
+                                                    .background(Color.orange.opacity(0.18), in: Capsule())
+                                                    .foregroundStyle(.orange)
+                                            }
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help(isExpanded ? "Click to collapse duplicate versions" : "Click to inspect kept vs duplicate tracks/versions")
+
+                                        if isExpanded {
+                                            VStack(alignment: .leading, spacing: 6) {
+                                                // Kept track entry
+                                                HStack(spacing: 8) {
+                                                    Text("KEEP")
+                                                        .font(.caption2.weight(.bold))
+                                                        .padding(.horizontal, 6)
+                                                        .padding(.vertical, 2)
+                                                        .background(OrpheusTheme.emerald.opacity(0.18), in: Capsule())
+                                                        .foregroundStyle(OrpheusTheme.emerald)
+                                                    VStack(alignment: .leading, spacing: 1) {
+                                                        Text(group.kept.title)
+                                                            .font(.callout.weight(.medium))
+                                                            .lineLimit(1)
+                                                        HStack(spacing: 6) {
+                                                            if !group.kept.artist.isEmpty {
+                                                                Text(group.kept.artist)
+                                                            }
+                                                            if !group.kept.duration.isEmpty && group.kept.duration != "—" {
+                                                                Text("· \(group.kept.duration)")
+                                                            }
+                                                            if !group.kept.videoId.isEmpty {
+                                                                Text("· \(group.kept.videoId)")
+                                                                    .font(.caption2.monospaced())
+                                                            }
+                                                        }
+                                                        .font(.caption2)
+                                                        .foregroundStyle(.secondary)
+                                                    }
+                                                    Spacer()
+                                                    Text("Retained")
+                                                        .font(.caption2)
+                                                        .foregroundStyle(.secondary)
+                                                }
+                                                .padding(8)
+                                                .background(
+                                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                        .fill(OrpheusTheme.emerald.opacity(0.06))
+                                                )
+
+                                                // Nested duplicate / alternate version tracks
+                                                ForEach(Array(group.duplicates.enumerated()), id: \.offset) { _, dup in
+                                                    HStack(spacing: 8) {
+                                                        Text("REMOVE")
+                                                            .font(.caption2.weight(.bold))
+                                                            .padding(.horizontal, 6)
+                                                            .padding(.vertical, 2)
+                                                            .background(Color.orange.opacity(0.18), in: Capsule())
+                                                            .foregroundStyle(.orange)
+                                                        VStack(alignment: .leading, spacing: 1) {
+                                                            Text(dup.title)
+                                                                .font(.callout)
+                                                                .lineLimit(1)
+                                                            HStack(spacing: 6) {
+                                                                if !dup.artist.isEmpty {
+                                                                    Text(dup.artist)
+                                                                }
+                                                                if !dup.duration.isEmpty && dup.duration != "—" {
+                                                                    Text("· \(dup.duration)")
+                                                                }
+                                                                if !dup.videoId.isEmpty {
+                                                                    Text("· \(dup.videoId)")
+                                                                        .font(.caption2.monospaced())
+                                                                }
+                                                                Text("· \(dup.reason)")
+                                                            }
+                                                            .font(.caption2)
+                                                            .foregroundStyle(.secondary)
+                                                        }
+                                                        Spacer()
+                                                        Text(dup.scope)
+                                                            .font(.caption2.weight(.medium))
+                                                            .padding(.horizontal, 6)
+                                                            .padding(.vertical, 2)
+                                                            .background(OrpheusTheme.cyan.opacity(0.15), in: Capsule())
+                                                            .foregroundStyle(OrpheusTheme.cyan)
+                                                    }
+                                                    .padding(8)
+                                                    .background(
+                                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                            .fill(Color.white.opacity(0.04))
+                                                    )
+                                                }
+                                            }
+                                            .padding(.leading, 24)
+                                            .overlay(alignment: .leading) {
+                                                Rectangle()
+                                                    .fill(OrpheusTheme.cyan.opacity(0.35))
+                                                    .frame(width: 2)
+                                                    .padding(.leading, 10)
+                                                    .padding(.vertical, 4)
+                                            }
+                                        }
+                                    }
+                                    .padding(.vertical, 3)
+                                }
+                            } header: {
+                                HStack {
+                                    Text(item.playlist)
+                                        .font(.callout.weight(.semibold))
+                                    Spacer()
+                                    if item.upstream_removed > 0 {
+                                        Text("-\(item.upstream_removed) YT Music")
+                                            .font(.caption2.weight(.medium))
+                                            .foregroundStyle(OrpheusTheme.cyan)
+                                    }
+                                    if item.local_removed > 0 {
+                                        Text("-\(item.local_removed) local")
+                                            .font(.caption2.weight(.medium))
+                                            .foregroundStyle(OrpheusTheme.emerald)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .listStyle(.inset)
+                }
+            } else {
+                ContentUnavailableView(
+                    "Scan Failed",
+                    systemImage: "exclamationmark.triangle",
+                    description: Text(store.errorMessage ?? "Could not scan playlists for duplicates.")
+                )
+            }
+
+            HStack {
+                if let report, totalFound > 0 {
+                    Text("\(report.total_upstream_removed) upstream · \(report.total_local_removed) local duplicate(s)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Close") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(applying)
+                if totalFound > 0 {
+                    Button(applying ? "Removing…" : "Remove Duplicates") {
+                        applying = true
+                        Task {
+                            _ = await store.applyDeduplicate(
+                                playlists: target.playlists,
+                                exactOnly: !matchTitleArtist,
+                                matchVersions: matchTitleArtist && matchVersions
+                            )
+                            applying = false
+                            dismiss()
+                        }
+                    }
+                    .buttonStyle(OrpheusPrimaryButtonStyle())
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(scanning || applying)
+                }
+            }
+            .padding(16)
+            .overlay(alignment: .top) { Divider() }
+        }
+        .frame(width: 680, height: 540)
+        .task {
+            await runScan()
+        }
+        .onChange(of: matchTitleArtist) {
+            Task { await runScan() }
+        }
+        .onChange(of: matchVersions) {
+            Task { await runScan() }
+        }
+    }
+
+    private func runScan() async {
+        scanning = true
+        report = await store.previewDeduplicate(
+            playlists: target.playlists,
+            exactOnly: !matchTitleArtist,
+            matchVersions: matchTitleArtist && matchVersions
+        )
+        scanning = false
+    }
+}
