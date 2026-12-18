@@ -23,226 +23,226 @@ struct MiniPlayerBar: View {
 
     var body: some View {
         if let track = player.currentTrack {
-            VStack(spacing: 0) {
-                scrubberStrip
+            HStack(spacing: 12) {
+                // Artwork & Track Info (click expands Now Playing stage)
+                Button {
+                    withAnimation(.snappy(duration: 0.22)) {
+                        player.showingNowPlaying.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        TrackArtworkSquare(
+                            image: player.currentArtwork,
+                            size: 38,
+                            cornerRadius: 19
+                        )
 
-                HStack(spacing: 12) {
-                    // Artwork & Track Info (click expands Now Playing stage)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(track.title)
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text(track.subtitleText)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .frame(minWidth: 110, maxWidth: 210, alignment: .leading)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(player.showingNowPlaying ? "Hide Now Playing stage" : "Expand Now Playing stage & queue")
+
+                Spacer(minLength: 8)
+
+                // Core Transport Controls
+                HStack(spacing: 10) {
+                    Button {
+                        withAnimation(.snappy(duration: 0.16)) {
+                            player.toggleShuffle()
+                        }
+                    } label: {
+                        Image(systemName: "shuffle")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(
+                                player.isShuffleEnabled
+                                    ? AnyShapeStyle(OrpheusTheme.brandGradient)
+                                    : AnyShapeStyle(.secondary)
+                            )
+                            .frame(width: 24, height: 24)
+                            .background(
+                                Circle()
+                                    .fill(player.isShuffleEnabled ? OrpheusTheme.cyan.opacity(0.14) : .clear)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(
+                        player.isShuffleEnabled
+                            ? "Smart Shuffle On (artist-balanced) — click for playlist order"
+                            : "Smart Shuffle Off — click for artist-balanced shuffle"
+                    )
+
+                    Button {
+                        player.previousTrack()
+                    } label: {
+                        Image(systemName: "backward.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Previous track")
+
+                    Button {
+                        player.togglePlayPause()
+                    } label: {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(Color(red: 0.03, green: 0.08, blue: 0.10))
+                            .frame(width: 32, height: 32)
+                            .background(OrpheusTheme.brandGradient, in: Circle())
+                            .shadow(color: OrpheusTheme.cyan.opacity(0.32), radius: 6, y: 1)
+                    }
+                    .buttonStyle(.plain)
+                    .help(player.isPlaying ? "Pause" : "Play")
+
+                    Button {
+                        player.nextTrack()
+                    } label: {
+                        Image(systemName: "forward.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Next track")
+
+                    Button {
+                        player.cycleRepeatMode()
+                    } label: {
+                        Image(systemName: player.repeatMode.systemImage)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(
+                                player.repeatMode == .off
+                                    ? AnyShapeStyle(.secondary)
+                                    : AnyShapeStyle(OrpheusTheme.brandGradient)
+                            )
+                            .frame(width: 24, height: 24)
+                            .background(
+                                Circle()
+                                    .fill(player.repeatMode == .off ? .clear : OrpheusTheme.emerald.opacity(0.14))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help(player.repeatMode.helpText)
+                }
+
+                Spacer(minLength: 8)
+
+                // Time + Queue + Volume + Expand
+                HStack(spacing: 8) {
+                    Text("\(formatTrackTime(player.currentTime)) / \(formatTrackTime(player.duration))")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+
+                    if player.isShuffleEnabled {
+                        Button {
+                            withAnimation(.snappy(duration: 0.18)) {
+                                player.reshuffleUpNext()
+                            }
+                        } label: {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(OrpheusTheme.cyan)
+                                .frame(width: 24, height: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("Reshuffle Up Next while keeping current track")
+                    }
+
+                    Button {
+                        showingVolumePopover.toggle()
+                    } label: {
+                        Image(systemName: volumeSymbol)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Volume (\(Int(player.volume * 100))%)")
+                    .popover(isPresented: $showingVolumePopover, arrowEdge: .top) {
+                        volumePopoverContent
+                    }
+
+                    Button {
+                        showingQueuePopover.toggle()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "list.bullet")
+                                .font(.system(size: 12, weight: .medium))
+                            if !player.upNextTracks.isEmpty {
+                                Text("\(player.upNextTracks.count)")
+                                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            }
+                        }
+                        .foregroundStyle(showingQueuePopover ? OrpheusTheme.cyan : .secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Color.white.opacity(showingQueuePopover ? 0.10 : 0.04), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Show Up Next Queue")
+                    .popover(isPresented: $showingQueuePopover, arrowEdge: .top) {
+                        QueuePopoverView(player: player, store: store)
+                    }
+
                     Button {
                         withAnimation(.snappy(duration: 0.22)) {
                             player.showingNowPlaying.toggle()
                         }
                     } label: {
-                        HStack(spacing: 10) {
-                            TrackArtworkSquare(
-                                image: player.currentArtwork,
-                                size: 36,
-                                cornerRadius: 8
-                            )
-
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(track.title)
-                                    .font(.callout.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                Text(track.subtitleText)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                            .frame(minWidth: 110, maxWidth: 210, alignment: .leading)
-                        }
-                        .contentShape(Rectangle())
+                        Image(systemName: player.showingNowPlaying ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(player.showingNowPlaying ? OrpheusTheme.cyan : .secondary)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(player.showingNowPlaying ? "Hide Now Playing stage" : "Expand Now Playing stage & queue")
+                    .help(player.showingNowPlaying ? "Minimize Now Playing (⌘⇧N)" : "Expand Now Playing (⌘⇧N)")
 
-                    Spacer(minLength: 8)
-
-                    // Core Transport Controls
-                    HStack(spacing: 10) {
-                        Button {
-                            withAnimation(.snappy(duration: 0.16)) {
-                                player.toggleShuffle()
-                            }
-                        } label: {
-                            Image(systemName: "shuffle")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(
-                                    player.isShuffleEnabled
-                                        ? AnyShapeStyle(OrpheusTheme.brandGradient)
-                                        : AnyShapeStyle(.secondary)
-                                )
-                                .frame(width: 24, height: 24)
-                                .background(
-                                    Circle()
-                                        .fill(player.isShuffleEnabled ? OrpheusTheme.cyan.opacity(0.14) : .clear)
-                                )
+                    Button {
+                        withAnimation(.snappy(duration: 0.18)) {
+                            player.stop()
                         }
-                        .buttonStyle(.plain)
-                        .help(
-                            player.isShuffleEnabled
-                                ? "Smart Shuffle On (artist-balanced) — click for playlist order"
-                                : "Smart Shuffle Off — click for artist-balanced shuffle"
-                        )
-
-                        Button {
-                            player.previousTrack()
-                        } label: {
-                            Image(systemName: "backward.fill")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .frame(width: 24, height: 24)
-                        }
-                        .buttonStyle(.plain)
-                        .help("Previous track")
-
-                        Button {
-                            player.togglePlayPause()
-                        } label: {
-                            Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(Color(red: 0.03, green: 0.08, blue: 0.10))
-                                .frame(width: 30, height: 30)
-                                .background(OrpheusTheme.brandGradient, in: Circle())
-                                .shadow(color: OrpheusTheme.cyan.opacity(0.32), radius: 6, y: 1)
-                        }
-                        .buttonStyle(.plain)
-                        .help(player.isPlaying ? "Pause" : "Play")
-
-                        Button {
-                            player.nextTrack()
-                        } label: {
-                            Image(systemName: "forward.fill")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .frame(width: 24, height: 24)
-                        }
-                        .buttonStyle(.plain)
-                        .help("Next track")
-
-                        Button {
-                            player.cycleRepeatMode()
-                        } label: {
-                            Image(systemName: player.repeatMode.systemImage)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(
-                                    player.repeatMode == .off
-                                        ? AnyShapeStyle(.secondary)
-                                        : AnyShapeStyle(OrpheusTheme.brandGradient)
-                                )
-                                .frame(width: 24, height: 24)
-                                .background(
-                                    Circle()
-                                        .fill(player.repeatMode == .off ? .clear : OrpheusTheme.emerald.opacity(0.14))
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .help(player.repeatMode.helpText)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                            .frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
                     }
-
-                    Spacer(minLength: 8)
-
-                    // Time + Queue + Volume + Expand
-                    HStack(spacing: 8) {
-                        Text("\(formatTrackTime(player.currentTime)) / \(formatTrackTime(player.duration))")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .fixedSize()
-
-                        if player.isShuffleEnabled {
-                            Button {
-                                withAnimation(.snappy(duration: 0.18)) {
-                                    player.reshuffleUpNext()
-                                }
-                            } label: {
-                                Image(systemName: "arrow.triangle.2.circlepath")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(OrpheusTheme.cyan)
-                                    .frame(width: 24, height: 24)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .help("Reshuffle Up Next while keeping current track")
-                        }
-
-                        Button {
-                            showingVolumePopover.toggle()
-                        } label: {
-                            Image(systemName: volumeSymbol)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 24, height: 24)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("Volume (\(Int(player.volume * 100))%)")
-                        .popover(isPresented: $showingVolumePopover, arrowEdge: .top) {
-                            volumePopoverContent
-                        }
-
-                        Button {
-                            showingQueuePopover.toggle()
-                        } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: "list.bullet")
-                                    .font(.system(size: 12, weight: .medium))
-                                if !player.upNextTracks.isEmpty {
-                                    Text("\(player.upNextTracks.count)")
-                                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                                }
-                            }
-                            .foregroundStyle(showingQueuePopover ? OrpheusTheme.cyan : .secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(Color.white.opacity(showingQueuePopover ? 0.10 : 0.04), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .help("Show Up Next Queue")
-                        .popover(isPresented: $showingQueuePopover, arrowEdge: .top) {
-                            QueuePopoverView(player: player, store: store)
-                        }
-
-                        Button {
-                            withAnimation(.snappy(duration: 0.22)) {
-                                player.showingNowPlaying.toggle()
-                            }
-                        } label: {
-                            Image(systemName: player.showingNowPlaying ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(player.showingNowPlaying ? OrpheusTheme.cyan : .secondary)
-                                .frame(width: 24, height: 24)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(player.showingNowPlaying ? "Minimize Now Playing (⌘⇧N)" : "Expand Now Playing (⌘⇧N)")
-
-                        Button {
-                            withAnimation(.snappy(duration: 0.18)) {
-                                player.stop()
-                            }
-                        } label: {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.tertiary)
-                                .frame(width: 20, height: 20)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .help("Stop playback and close mini-player")
-                    }
+                    .buttonStyle(.plain)
+                    .help("Stop playback and close mini-player")
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
             .frame(maxWidth: 740)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(.ultraThinMaterial, in: Capsule())
             .background(
-                OrpheusTheme.obsidian.opacity(0.62),
-                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                OrpheusTheme.obsidian.opacity(0.64),
+                in: Capsule()
             )
+            .overlay(alignment: .bottom) {
+                scrubberStrip
+                    .padding(.horizontal, 26)
+            }
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                Capsule()
                     .strokeBorder(
                         LinearGradient(
                             colors: [
@@ -256,8 +256,8 @@ struct MiniPlayerBar: View {
                         lineWidth: 0.9
                     )
             )
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .shadow(color: .black.opacity(0.40), radius: 16, x: 0, y: 6)
+            .clipShape(Capsule())
+            .shadow(color: .black.opacity(0.42), radius: 18, x: 0, y: 6)
         }
     }
 
@@ -278,14 +278,14 @@ struct MiniPlayerBar: View {
         GeometryReader { geo in
             let frac = hoverSeekFraction ?? player.progressFraction
             ZStack(alignment: .leading) {
-                Rectangle()
-                    .fill(Color.white.opacity(0.09))
-                Rectangle()
+                Capsule()
+                    .fill(Color.white.opacity(0.10))
+                Capsule()
                     .fill(OrpheusTheme.brandGradient)
                     .frame(width: max(0, geo.size.width * frac))
             }
-            .frame(height: hoverSeekFraction != nil ? 5 : 3)
-            .frame(maxHeight: .infinity, alignment: .top)
+            .frame(height: hoverSeekFraction != nil ? 4.5 : 2.5)
+            .frame(maxHeight: .infinity, alignment: .bottom)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)

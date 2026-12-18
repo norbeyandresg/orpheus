@@ -47,35 +47,45 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 8) {
-                if let prog = store.activeProgress {
-                    floatingProgressCard(prog)
-                }
-                if store.player.currentTrack != nil {
-                    MiniPlayerBar(player: store.player, store: store)
-                }
-                floatingDock
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack {
+                Spacer(minLength: 76)
+                topNavDock
+                Spacer(minLength: 76)
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 12)
-            .padding(.top, 4)
+            .padding(.top, 6)
+            .padding(.bottom, 6)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if store.activeProgress != nil || store.player.currentTrack != nil {
+                VStack(spacing: 8) {
+                    if let prog = store.activeProgress {
+                        floatingProgressCard(prog)
+                    }
+                    if store.player.currentTrack != nil {
+                        MiniPlayerBar(player: store.player, store: store)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 14)
+                .padding(.top, 4)
+            }
         }
     }
 
-    private var floatingDock: some View {
+    private var topNavDock: some View {
         HStack(spacing: 4) {
             dockBrandIcon
-                .padding(.leading, 2)
+                .padding(.leading, 3)
 
             Divider()
-                .frame(height: 20)
-                .padding(.horizontal, 4)
+                .frame(height: 16)
+                .padding(.horizontal, 3)
 
             ForEach(Array(sections.enumerated()), id: \.element) { idx, item in
                 DockItemButton(
                     section: item,
-                    isSelected: section == item,
+                    isSelected: !store.player.showingNowPlaying && section == item,
                     badgeCount: badgeCount(for: item),
                     badgeIsAlert: item == .logs,
                     shortcutNumber: idx + 1,
@@ -89,8 +99,8 @@ struct ContentView: View {
             }
 
             Divider()
-                .frame(height: 20)
-                .padding(.horizontal, 4)
+                .frame(height: 16)
+                .padding(.horizontal, 3)
 
             HStack(spacing: 6) {
                 Group {
@@ -112,9 +122,9 @@ struct ContentView: View {
 
                 SettingsLink {
                     Image(systemName: "gearshape.fill")
-                        .font(.system(size: 14, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .frame(width: 26, height: 26)
+                        .frame(width: 24, height: 24)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -122,11 +132,11 @@ struct ContentView: View {
             }
             .padding(.trailing, 4)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
         .background(.ultraThinMaterial, in: Capsule())
         .background(
-            OrpheusTheme.obsidian.opacity(0.55),
+            OrpheusTheme.obsidian.opacity(0.60),
             in: Capsule()
         )
         .overlay(
@@ -141,10 +151,10 @@ struct ContentView: View {
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
-                    lineWidth: 0.9
+                    lineWidth: 0.85
                 )
         )
-        .shadow(color: .black.opacity(0.45), radius: 20, x: 0, y: 8)
+        .shadow(color: .black.opacity(0.35), radius: 14, x: 0, y: 4)
     }
 
     private var dockBrandIcon: some View {
@@ -154,13 +164,13 @@ struct ContentView: View {
                 Image(nsImage: img)
                     .resizable()
                     .interpolation(.high)
-                    .frame(width: 38, height: 38)
-                    .shadow(color: OrpheusTheme.cyan.opacity(0.25), radius: 8)
+                    .frame(width: 24, height: 24)
+                    .shadow(color: OrpheusTheme.cyan.opacity(0.25), radius: 6)
             } else {
                 Image(systemName: "music.quarternote.3")
-                    .font(.title2)
+                    .font(.body)
                     .foregroundStyle(OrpheusTheme.brandGradient)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 24, height: 24)
             }
         }
         .help("Orpheus — \(store.statusMessage)")
@@ -277,15 +287,13 @@ private struct DockItemButton: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 ZStack(alignment: .topTrailing) {
-                    if isSelected {
-                        Image(systemName: section.systemImage)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(OrpheusTheme.brandGradient)
-                    } else {
-                        Image(systemName: section.systemImage)
-                            .font(.system(size: 13, weight: .regular))
-                            .foregroundStyle(Color.primary.opacity(0.80))
-                    }
+                    Image(systemName: section.systemImage)
+                        .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(
+                            isSelected
+                                ? Color(red: 0.03, green: 0.08, blue: 0.10)
+                                : Color.primary.opacity(0.75)
+                        )
 
                     if badgeCount > 0 {
                         Text("\(min(badgeCount, 99))")
@@ -300,37 +308,25 @@ private struct DockItemButton: View {
 
                 Text(section.title)
                     .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? .primary : .secondary)
+                    .foregroundStyle(
+                        isSelected
+                            ? Color(red: 0.03, green: 0.08, blue: 0.10)
+                            : .secondary
+                    )
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
             .background(
                 Capsule()
                     .fill(
                         isSelected
-                            ? AnyShapeStyle(
-                                LinearGradient(
-                                    colors: [
-                                        OrpheusTheme.emerald.opacity(0.18),
-                                        OrpheusTheme.cyan.opacity(0.18),
-                                    ],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
+                            ? AnyShapeStyle(OrpheusTheme.brandGradient)
                             : AnyShapeStyle(
                                 isHovered ? Color.white.opacity(0.08) : Color.clear
                             )
                     )
             )
-            .overlay(
-                Capsule()
-                    .strokeBorder(
-                        isSelected ? OrpheusTheme.cyan.opacity(0.35) : Color.clear,
-                        lineWidth: 0.75
-                    )
-            )
-            .scaleEffect(isHovered ? 1.04 : 1.0)
+            .scaleEffect(isHovered ? 1.03 : 1.0)
             .animation(.spring(response: 0.2, dampingFraction: 0.75), value: isHovered)
             .contentShape(Capsule())
         }
