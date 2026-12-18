@@ -19,6 +19,8 @@ struct ContentView: View {
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
+                integratedTopHeader
+
                 if let err = store.errorMessage {
                     errorBanner(err)
                 } else if let notice = store.player.playerNotice {
@@ -47,15 +49,6 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            HStack {
-                Spacer(minLength: 76)
-                topNavDock
-                Spacer(minLength: 76)
-            }
-            .padding(.top, 6)
-            .padding(.bottom, 6)
-        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if store.activeProgress != nil || store.player.currentTrack != nil {
                 VStack(spacing: 8) {
@@ -73,36 +66,45 @@ struct ContentView: View {
         }
     }
 
-    private var topNavDock: some View {
-        HStack(spacing: 4) {
-            dockBrandIcon
-                .padding(.leading, 3)
-
-            Divider()
-                .frame(height: 16)
-                .padding(.horizontal, 3)
-
-            ForEach(Array(sections.enumerated()), id: \.element) { idx, item in
-                DockItemButton(
-                    section: item,
-                    isSelected: !store.player.showingNowPlaying && section == item,
-                    badgeCount: badgeCount(for: item),
-                    badgeIsAlert: item == .logs,
-                    shortcutNumber: idx + 1,
-                    action: {
-                        withAnimation(.snappy(duration: 0.18)) {
-                            store.player.showingNowPlaying = false
-                            section = item
-                        }
-                    }
-                )
+    private var integratedTopHeader: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                dockBrandIcon
+                Text("Orpheus")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
             }
+            .frame(minWidth: 110, alignment: .leading)
 
-            Divider()
-                .frame(height: 16)
-                .padding(.horizontal, 3)
+            Spacer(minLength: 8)
 
-            HStack(spacing: 6) {
+            HStack(spacing: 2) {
+                ForEach(Array(sections.enumerated()), id: \.element) { idx, item in
+                    DockItemButton(
+                        section: item,
+                        isSelected: !store.player.showingNowPlaying && section == item,
+                        badgeCount: badgeCount(for: item),
+                        badgeIsAlert: item == .logs,
+                        shortcutNumber: idx + 1,
+                        action: {
+                            withAnimation(.snappy(duration: 0.18)) {
+                                store.player.showingNowPlaying = false
+                                section = item
+                            }
+                        }
+                    )
+                }
+            }
+            .padding(3)
+            .background(Color.white.opacity(0.055), in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.white.opacity(0.09), lineWidth: 0.75)
+            )
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 8) {
                 Group {
                     if store.isLoading || store.activeProgress != nil {
                         ProgressView()
@@ -124,37 +126,25 @@ struct ContentView: View {
                     Image(systemName: "gearshape.fill")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.secondary)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
+                        .frame(width: 26, height: 26)
+                        .background(Color.white.opacity(0.05), in: Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.75))
+                        .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .help("Settings (⌘,)")
             }
-            .padding(.trailing, 4)
+            .frame(minWidth: 110, alignment: .trailing)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(.ultraThinMaterial, in: Capsule())
-        .background(
-            OrpheusTheme.obsidian.opacity(0.60),
-            in: Capsule()
-        )
-        .overlay(
-            Capsule()
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            OrpheusTheme.emerald.opacity(0.28),
-                            OrpheusTheme.cyan.opacity(0.28),
-                            .white.opacity(0.10),
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 0.85
-                )
-        )
-        .shadow(color: .black.opacity(0.35), radius: 14, x: 0, y: 4)
+        .padding(.horizontal, 24)
+        .padding(.top, 2)
+        .padding(.bottom, 10)
+        .background(OrpheusTheme.obsidian.opacity(0.35))
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(Color.white.opacity(0.07))
+                .frame(height: 1)
+        }
     }
 
     private var dockBrandIcon: some View {

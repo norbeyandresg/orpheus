@@ -104,8 +104,8 @@ struct OrpheusPageHeader<Leading: View, Actions: View>: View {
             }
         }
         .padding(.horizontal, 24)
-        .padding(.top, 4)
-        .padding(.bottom, 12)
+        .padding(.top, 10)
+        .padding(.bottom, 10)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(Color.white.opacity(0.07))
