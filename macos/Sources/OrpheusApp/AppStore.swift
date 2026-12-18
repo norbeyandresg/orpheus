@@ -352,6 +352,65 @@ final class AppStore {
         }
     }
 
+    struct OrphanAudioReport: Codable, Sendable {
+        let orphaned_count: Int
+        let deleted_count: Int
+        let freed_bytes: Int64
+        let dry_run: Bool
+        let sample: [String]
+
+        var formattedSize: String {
+            ByteCountFormatter.string(fromByteCount: freed_bytes, countStyle: .file)
+        }
+    }
+
+    func removePlaylists(names: [String], deleteDownloads: Bool) async {
+        guard !names.isEmpty else { return }
+        struct BatchRmResp: Codable { let removed: [String]; let count: Int; let deleted: Int; let kept_shared: Int }
+        var args = ["playlists-remove", "--names"]
+        args.append(contentsOf: names)
+        if deleteDownloads {
+            args.append("--delete-downloads")
+        }
+        do {
+            let res = try await client.runSingle(args, as: BatchRmResp.self)
+            if deleteDownloads {
+                statusMessage = "Deleted \(res.count) playlist(s) · \(res.deleted) audio file(s) removed (\(res.kept_shared) shared kept)"
+            } else {
+                statusMessage = "Removed \(res.count) playlist file(s)"
+            }
+            errorMessage = nil
+            await refreshState()
+        } catch {
+            errorMessage = error.localizedDescription
+            appendLog(level: "ERROR", message: error.localizedDescription)
+        }
+    }
+
+    func previewOrphanedAudio() async -> OrphanAudioReport? {
+        do {
+            return try await client.runSingle(["prune-orphaned-audio", "--dry-run"], as: OrphanAudioReport.self)
+        } catch {
+            errorMessage = error.localizedDescription
+            appendLog(level: "ERROR", message: error.localizedDescription)
+            return nil
+        }
+    }
+
+    func pruneOrphanedAudio() async -> OrphanAudioReport? {
+        do {
+            let res = try await client.runSingle(["prune-orphaned-audio"], as: OrphanAudioReport.self)
+            statusMessage = "Cleaned up \(res.deleted_count) orphaned audio file(s) (\(res.formattedSize))"
+            errorMessage = nil
+            await refreshState()
+            return res
+        } catch {
+            errorMessage = error.localizedDescription
+            appendLog(level: "ERROR", message: error.localizedDescription)
+            return nil
+        }
+    }
+
     func saveDevice(
         name: String,
         mountPath: String,

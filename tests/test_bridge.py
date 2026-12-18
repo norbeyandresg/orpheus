@@ -223,6 +223,73 @@ class TestBridge(unittest.TestCase):
         self.assertEqual(summary["total_local_removed"], 1)
         self.assertEqual(summary["total_upstream_removed"], 1)
 
+    def test_playlists_remove_deletes_batch_and_protects_unselected_shared_tracks(self) -> None:
+        _touch_mp3(self.orp, "shared_unselected")
+        _touch_mp3(self.orp, "shared_both_deleted")
+        _touch_mp3(self.orp, "only_a")
+        self.orp.create_m3u8_playlist_file(
+            "A",
+            tracks=[
+                {"videoId": "shared_unselected", "title": "U", "duration_seconds": "60"},
+                {"videoId": "shared_both_deleted", "title": "B", "duration_seconds": "60"},
+                {"videoId": "only_a", "title": "A", "duration_seconds": "60"},
+            ],
+        )
+        self.orp.create_m3u8_playlist_file(
+            "B",
+            tracks=[
+                {"videoId": "shared_both_deleted", "title": "B", "duration_seconds": "60"},
+            ],
+        )
+        self.orp.create_m3u8_playlist_file(
+            "Keep",
+            tracks=[
+                {"videoId": "shared_unselected", "title": "U", "duration_seconds": "60"},
+            ],
+        )
+
+        rc, events = self._run_bridge(["playlists-remove", "--names", "A", "B", "--delete-downloads"])
+        self.assertEqual(rc, 0)
+        res = events[-1]["data"]
+        self.assertEqual(res["count"], 2)
+        self.assertEqual(res["deleted"], 2)
+        self.assertEqual(res["kept_shared"], 1)
+        self.assertTrue(os.path.exists(os.path.join(self.orp.library_path, "shared_unselected.mp3")))
+        self.assertFalse(os.path.exists(os.path.join(self.orp.library_path, "shared_both_deleted.mp3")))
+        self.assertFalse(os.path.exists(os.path.join(self.orp.library_path, "only_a.mp3")))
+        self.assertEqual(self.orp.get_local_playlists(), ["Keep"])
+
+    def test_prune_orphaned_audio_dry_run_and_apply(self) -> None:
+        _touch_mp3(self.orp, "in_playlist")
+        _touch_mp3(self.orp, "orphan1")
+        _touch_mp3(self.orp, "orphan2")
+        with open(os.path.join(self.orp.library_path, "orphan1.webp"), "wb") as f:
+            f.write(b"img")
+        archive = os.path.join(self.orp.library_path, "download_archive.txt")
+        with open(archive, "w") as f:
+            f.write("youtube in_playlist\nyoutube orphan1\n")
+
+        self.orp.create_m3u8_playlist_file(
+            "Active",
+            tracks=[{"videoId": "in_playlist", "title": "Keep", "duration_seconds": "60"}],
+        )
+
+        rc_dry, ev_dry = self._run_bridge(["prune-orphaned-audio", "--dry-run"])
+        self.assertEqual(rc_dry, 0)
+        self.assertEqual(ev_dry[-1]["data"]["orphaned_count"], 2)
+        self.assertEqual(ev_dry[-1]["data"]["deleted_count"], 0)
+        self.assertTrue(os.path.exists(os.path.join(self.orp.library_path, "orphan1.mp3")))
+
+        rc_apply, ev_apply = self._run_bridge(["prune-orphaned-audio"])
+        self.assertEqual(rc_apply, 0)
+        self.assertEqual(ev_apply[-1]["data"]["deleted_count"], 2)
+        self.assertTrue(os.path.exists(os.path.join(self.orp.library_path, "in_playlist.mp3")))
+        self.assertFalse(os.path.exists(os.path.join(self.orp.library_path, "orphan1.mp3")))
+        self.assertFalse(os.path.exists(os.path.join(self.orp.library_path, "orphan1.webp")))
+        self.assertFalse(os.path.exists(os.path.join(self.orp.library_path, "orphan2.mp3")))
+        with open(archive) as f:
+            self.assertEqual(f.read().strip(), "youtube in_playlist")
+
 
 if __name__ == "__main__":
     unittest.main()

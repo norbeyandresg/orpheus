@@ -187,6 +187,14 @@ def _cmd_playlist_remove_downloads(orp: Orpheus, args: argparse.Namespace) -> An
     return orp.remove_playlist_downloads(args.name)
 
 
+def _cmd_playlists_remove(orp: Orpheus, args: argparse.Namespace) -> Any:
+    return orp.remove_playlists(args.names, delete_downloads=bool(args.delete_downloads))
+
+
+def _cmd_prune_orphaned_audio(orp: Orpheus, args: argparse.Namespace) -> Any:
+    return orp.prune_orphaned_audio(dry_run=bool(args.dry_run))
+
+
 def _cmd_playlist_deduplicate(orp: Orpheus, args: argparse.Namespace) -> Any:
     names = None if (args.all or not args.names) else args.names
 
@@ -488,6 +496,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_prd = sub.add_parser("playlist-remove-downloads")
     p_prd.add_argument("--name", required=True)
     p_prd.set_defaults(fn=_cmd_playlist_remove_downloads)
+
+    p_prs = sub.add_parser("playlists-remove")
+    p_prs.add_argument("--names", nargs="+", required=True)
+    p_prs.add_argument("--delete-downloads", action="store_true")
+    p_prs.set_defaults(fn=_cmd_playlists_remove)
+
+    p_poa = sub.add_parser("prune-orphaned-audio")
+    p_poa.add_argument("--dry-run", action="store_true")
+    p_poa.set_defaults(fn=_cmd_prune_orphaned_audio)
 
     p_pdd = sub.add_parser("playlist-deduplicate")
     p_pdd.add_argument("--names", nargs="*", default=None)

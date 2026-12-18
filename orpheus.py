@@ -1776,6 +1776,95 @@ class Orpheus:
         )
         return {"playlist": name, "deleted": deleted, "kept_shared": kept_shared}
 
+    def remove_playlists(
+        self, names: List[str], delete_downloads: bool = False
+    ) -> Dict:
+        """Delete multiple local playlists/blends at once and optionally remove unshared audio."""
+        clean_names = [n for n in names if n and n.strip()]
+        own_ids: Set[str] = set()
+        for name in clean_names:
+            for t in self._parse_m3u8_tracks(name):
+                if t.get("videoId"):
+                    own_ids.add(t["videoId"])
+
+        for name in clean_names:
+            self.remove_playlist(name)
+
+        deleted = 0
+        kept_shared = 0
+        if delete_downloads and own_ids:
+            deleted, kept_shared = self._delete_unprotected_tracks(
+                own_ids, exclude_playlist=None
+            )
+
+        logger.info(
+            f"Removed {len(clean_names)} playlist(s) "
+            f"(delete_downloads={delete_downloads}, deleted={deleted}, kept_shared={kept_shared})"
+        )
+        return {
+            "removed": clean_names,
+            "count": len(clean_names),
+            "deleted": deleted,
+            "kept_shared": kept_shared,
+        }
+
+    def prune_orphaned_audio(self, dry_run: bool = False) -> Dict:
+        """Find or delete .mp3 files in LIBRARY_PATH not referenced by any local .m3u8 playlist."""
+        if not os.path.isdir(self.library_path):
+            return {
+                "orphaned_count": 0,
+                "deleted_count": 0,
+                "freed_bytes": 0,
+                "dry_run": dry_run,
+                "sample": [],
+            }
+
+        referenced = self._protected_video_ids()
+        orphans: List[tuple[str, str, int]] = []
+        for entry in sorted(os.listdir(self.library_path)):
+            if not entry.endswith(".mp3"):
+                continue
+            vid = os.path.splitext(entry)[0]
+            if vid in referenced:
+                continue
+            full_path = os.path.join(self.library_path, entry)
+            if not os.path.isfile(full_path):
+                continue
+            try:
+                size = os.path.getsize(full_path)
+            except OSError:
+                size = 0
+            orphans.append((vid, full_path, size))
+
+        deleted = 0
+        freed_bytes = sum(sz for _, _, sz in orphans)
+        if not dry_run and orphans:
+            self.load_download_archive()
+            for vid, mp3_path, _ in orphans:
+                try:
+                    os.remove(mp3_path)
+                    deleted += 1
+                    logger.info(f"Pruned orphaned audio: {mp3_path}")
+                except OSError as exc:
+                    logger.error(f"Error pruning {mp3_path}: {exc}")
+                for ext in ("webp", "jpg", "jpeg", "png"):
+                    thumb = os.path.join(self.library_path, f"{vid}.{ext}")
+                    if os.path.isfile(thumb):
+                        try:
+                            os.remove(thumb)
+                        except OSError:
+                            pass
+                self.archive.discard(vid)
+            self.update_download_archive()
+
+        return {
+            "orphaned_count": len(orphans),
+            "deleted_count": deleted,
+            "freed_bytes": freed_bytes,
+            "dry_run": dry_run,
+            "sample": [v for v, _, _ in orphans[:20]],
+        }
+
     def cleanup_missing_tracks_from_playlist(self, playlist: dict) -> None:
         title = playlist.get("title")
         upstream_tracks = {

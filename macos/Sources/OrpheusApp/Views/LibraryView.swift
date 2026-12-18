@@ -18,9 +18,11 @@ struct LibraryView: View {
     @State private var searchText: String = ""
     @State private var trackFilter: String = ""
     @State private var showingBlendSheet = false
+    @State private var showingOrphanSheet = false
     @State private var dedupTarget: DedupTarget?
     @State private var confirmFullSync = false
     @State private var pendingRemoval: (name: String, deleteDownloads: Bool)?
+    @State private var pendingBatchRemoval: [String]?
 
     private var basePlaylists: [LocalPlaylist] {
         blendsOnly ? store.blends : store.standardPlaylists
@@ -81,6 +83,9 @@ struct LibraryView: View {
         .sheet(isPresented: $showingBlendSheet) {
             CreateBlendSheet(store: store)
         }
+        .sheet(isPresented: $showingOrphanSheet) {
+            OrphanAudioCleanupSheet(store: store)
+        }
         .sheet(item: $dedupTarget) { target in
             DeduplicateSheet(store: store, target: target)
         }
@@ -129,6 +134,34 @@ struct LibraryView: View {
             } else {
                 Text("Removes the .m3u8 files locally and keeps downloaded .mp3 files.")
             }
+        }
+        .confirmationDialog(
+            "Delete \(pendingBatchRemoval?.count ?? 0) selected playlist(s)?",
+            isPresented: Binding(
+                get: { pendingBatchRemoval != nil },
+                set: { if !$0 { pendingBatchRemoval = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete Playlists & Audio", role: .destructive) {
+                if let names = pendingBatchRemoval {
+                    pendingBatchRemoval = nil
+                    selectedPlaylistNames.removeAll()
+                    Task { await store.removePlaylists(names: names, deleteDownloads: true) }
+                }
+            }
+            Button("Remove .m3u8 Only (Keep Audio)") {
+                if let names = pendingBatchRemoval {
+                    pendingBatchRemoval = nil
+                    selectedPlaylistNames.removeAll()
+                    Task { await store.removePlaylists(names: names, deleteDownloads: false) }
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                pendingBatchRemoval = nil
+            }
+        } message: {
+            Text("Delete Playlists & Audio removes unshared .mp3 files while keeping tracks still used by unselected playlists.")
         }
         .onAppear {
             publishQuickActions()
@@ -355,6 +388,17 @@ struct LibraryView: View {
             }
             actions.append(
                 OrpheusQuickAction(
+                    id: "sel-delete",
+                    title: "Delete Selected (\(count))…",
+                    subtitle: "Remove playlists and optionally local audio",
+                    systemImage: "trash",
+                    isDisabled: busy
+                ) {
+                    pendingBatchRemoval = names
+                }
+            )
+            actions.append(
+                OrpheusQuickAction(
                     id: "sel-clear",
                     title: "Clear Selection",
                     systemImage: "xmark.circle"
@@ -417,6 +461,17 @@ struct LibraryView: View {
                     isDisabled: basePlaylists.isEmpty || busy
                 ) {
                     dedupTarget = DedupTarget(playlists: nil)
+                }
+            )
+            actions.append(
+                OrpheusQuickAction(
+                    id: "lib-orphans",
+                    title: "Clean Up Orphaned Audio…",
+                    subtitle: "Remove .mp3 files not in any playlist",
+                    systemImage: "trash.slash",
+                    isDisabled: busy
+                ) {
+                    showingOrphanSheet = true
                 }
             )
             actions.append(
@@ -634,6 +689,7 @@ struct LibraryView: View {
                                 upstreamCount: store.upstreamCount(for: playlist.name),
                                 isSelected: selectedPlaylistNames.contains(playlist.name),
                                 selectionActive: !selectedPlaylistNames.isEmpty,
+                                selectedCount: selectedPlaylistNames.count,
                                 isActivePlayback: store.player.sourceLabel == playlist.name && store.player.currentTrack != nil,
                                 isPlayingNow: store.player.sourceLabel == playlist.name && store.player.isPlaying,
                                 onToggleSelect: {
@@ -664,6 +720,9 @@ struct LibraryView: View {
                                 },
                                 onRemove: { deleteDownloads in
                                     pendingRemoval = (playlist.name, deleteDownloads)
+                                },
+                                onBatchDeleteSelected: {
+                                    pendingBatchRemoval = Array(selectedPlaylistNames)
                                 }
                             )
                         }
@@ -743,6 +802,7 @@ private struct PlaylistTileCard: View {
     let upstreamCount: Int?
     let isSelected: Bool
     let selectionActive: Bool
+    let selectedCount: Int
     let isActivePlayback: Bool
     let isPlayingNow: Bool
     let onToggleSelect: () -> Void
@@ -753,6 +813,7 @@ private struct PlaylistTileCard: View {
     let onUpdateBlend: () -> Void
     let onDeduplicate: () -> Void
     let onRemove: (Bool) -> Void
+    let onBatchDeleteSelected: () -> Void
 
     @State private var isHovered = false
 
@@ -901,7 +962,13 @@ private struct PlaylistTileCard: View {
             }
             Button("Remove Duplicates…") { onDeduplicate() }
             Divider()
-            Button("Remove Playlist Files") { onRemove(false) }
+            if isSelected && selectedCount > 1 {
+                Button("Delete \(selectedCount) Selected Playlists…", role: .destructive) {
+                    onBatchDeleteSelected()
+                }
+                Divider()
+            }
+            Button("Remove .m3u8 Only (Keep Audio)") { onRemove(false) }
             Button("Delete Audio & Playlist", role: .destructive) { onRemove(true) }
         }
         .help("\(playlist.name) (\(subtitleText)) — click to open")
@@ -1827,5 +1894,136 @@ private struct DeduplicateSheet: View {
             matchVersions: matchTitleArtist && matchVersions
         )
         scanning = false
+    }
+}
+
+private struct OrphanAudioCleanupSheet: View {
+    @Bindable var store: AppStore
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var scanning = true
+    @State private var cleaning = false
+    @State private var report: AppStore.OrphanAudioReport?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Clean Up Orphaned Audio")
+                        .font(.headline)
+                    Text("Finds .mp3 files in \(store.libraryPath) not used by any local playlist")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                if scanning || cleaning {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            .padding(16)
+            .overlay(alignment: .bottom) { Divider() }
+
+            if scanning {
+                VStack(spacing: 10) {
+                    ProgressView()
+                    Text("Scanning local library folder…")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let report {
+                if report.orphaned_count == 0 {
+                    ContentUnavailableView(
+                        "Library is Clean",
+                        systemImage: "checkmark.seal.fill",
+                        description: Text("All local .mp3 files are referenced by your active playlists or blends.")
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 14) {
+                            Image(systemName: "externaldrive.badge.minus")
+                                .font(.system(size: 28, weight: .semibold))
+                                .foregroundStyle(.orange)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("\(report.orphaned_count) unreferenced .mp3 file(s)")
+                                    .font(.title3.weight(.semibold))
+                                Text("\(report.formattedSize) will be freed from \(store.libraryPath)")
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+                        .padding(14)
+                        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(Color.orange.opacity(0.28), lineWidth: 0.75)
+                        )
+
+                        if !report.sample.isEmpty {
+                            Text("Sample track IDs (also removed from download_archive.txt):")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 4) {
+                                    ForEach(report.sample, id: \.self) { vid in
+                                        Text("\(vid).mp3")
+                                            .font(.caption.monospaced())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    if report.orphaned_count > report.sample.count {
+                                        Text("…and \(report.orphaned_count - report.sample.count) more")
+                                            .font(.caption)
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(10)
+                            }
+                            .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+            } else {
+                ContentUnavailableView(
+                    "Scan Failed",
+                    systemImage: "exclamationmark.triangle",
+                    description: Text(store.errorMessage ?? "Could not scan library directory.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            HStack {
+                Spacer()
+                Button("Close") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(cleaning)
+                if let report, report.orphaned_count > 0 {
+                    Button(cleaning ? "Cleaning…" : "Delete \(report.orphaned_count) File(s)", role: .destructive) {
+                        cleaning = true
+                        Task {
+                            _ = await store.pruneOrphanedAudio()
+                            cleaning = false
+                            dismiss()
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .disabled(scanning || cleaning)
+                }
+            }
+            .padding(16)
+            .overlay(alignment: .top) { Divider() }
+        }
+        .frame(width: 480, height: 390)
+        .task {
+            report = await store.previewOrphanedAudio()
+            scanning = false
+        }
     }
 }
