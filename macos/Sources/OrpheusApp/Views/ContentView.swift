@@ -21,20 +21,27 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 if let err = store.errorMessage {
                     errorBanner(err)
+                } else if let notice = store.player.playerNotice {
+                    noticeBanner(notice)
                 }
 
                 Group {
-                    switch section {
-                    case .library:
-                        LibraryView(store: store, blendsOnly: false)
-                    case .blends:
-                        LibraryView(store: store, blendsOnly: true)
-                    case .discovery:
-                        DiscoveryView(store: store)
-                    case .devices:
-                        DevicesView(store: store)
-                    case .logs:
-                        LogsView(store: store)
+                    if store.player.showingNowPlaying && store.player.currentTrack != nil {
+                        NowPlayingView(player: store.player, store: store)
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    } else {
+                        switch section {
+                        case .library:
+                            LibraryView(store: store, blendsOnly: false)
+                        case .blends:
+                            LibraryView(store: store, blendsOnly: true)
+                        case .discovery:
+                            DiscoveryView(store: store)
+                        case .devices:
+                            DevicesView(store: store)
+                        case .logs:
+                            LogsView(store: store)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -44,6 +51,9 @@ struct ContentView: View {
             VStack(spacing: 8) {
                 if let prog = store.activeProgress {
                     floatingProgressCard(prog)
+                }
+                if store.player.currentTrack != nil {
+                    MiniPlayerBar(player: store.player, store: store)
                 }
                 floatingDock
             }
@@ -71,6 +81,7 @@ struct ContentView: View {
                     shortcutNumber: idx + 1,
                     action: {
                         withAnimation(.snappy(duration: 0.18)) {
+                            store.player.showingNowPlaying = false
                             section = item
                         }
                     }
@@ -183,6 +194,26 @@ struct ContentView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 9)
         .background(Color.orange.opacity(0.12))
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private func noticeBanner(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "music.note")
+                .foregroundStyle(OrpheusTheme.cyan)
+            Text(message)
+                .font(.callout)
+                .lineLimit(2)
+            Spacer()
+            Button("Dismiss") {
+                store.player.playerNotice = nil
+            }
+            .buttonStyle(.borderless)
+            .help("Dismiss player notice")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
+        .background(OrpheusTheme.cyan.opacity(0.10))
         .overlay(alignment: .bottom) { Divider() }
     }
 

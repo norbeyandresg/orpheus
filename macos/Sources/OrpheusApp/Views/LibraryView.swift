@@ -157,6 +157,23 @@ struct LibraryView: View {
                 }
 
                 if let pl = openedPlaylist {
+                    OrpheusHeaderIconButton(
+                        systemImage: "play.fill",
+                        helpText: "Play '\(pl.name)'",
+                        isDisabled: pl.downloadedCount == 0
+                    ) {
+                        store.player.playPlaylist(pl, libraryPath: store.libraryPath, shuffle: false)
+                    }
+
+                    OrpheusHeaderIconButton(
+                        systemImage: "shuffle",
+                        helpText: "Smart Shuffle '\(pl.name)' (artist-balanced)",
+                        isDisabled: pl.downloadedCount == 0,
+                        isAccent: true
+                    ) {
+                        store.player.playPlaylist(pl, libraryPath: store.libraryPath, shuffle: true)
+                    }
+
                     if pl.is_blend {
                         OrpheusHeaderIconButton(
                             systemImage: "arrow.triangle.2.circlepath",
@@ -186,6 +203,24 @@ struct LibraryView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .help("Clear selected playlists")
+
+                    let selectedPlayable = basePlaylists.filter {
+                        selectedPlaylistNames.contains($0.name) && $0.downloadedCount > 0
+                    }
+                    Button {
+                        store.player.playPlaylists(
+                            selectedPlayable,
+                            libraryPath: store.libraryPath,
+                            shuffle: true,
+                            label: selectedPlayable.count == 1 ? selectedPlayable[0].name : "\(selectedPlayable.count) Selected Playlists"
+                        )
+                    } label: {
+                        Label("Shuffle (\(count))", systemImage: "shuffle")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(selectedPlayable.isEmpty)
+                    .help("Smart shuffle downloaded tracks across selected playlists")
 
                     if blendsOnly {
                         Button {
@@ -228,6 +263,19 @@ struct LibraryView: View {
                     }
                 } else if blendsOnly {
                     OrpheusHeaderIconButton(
+                        systemImage: "shuffle",
+                        helpText: "Smart shuffle all downloaded blends",
+                        isDisabled: basePlaylists.allSatisfy { $0.downloadedCount == 0 }
+                    ) {
+                        store.player.playPlaylists(
+                            basePlaylists.filter { $0.downloadedCount > 0 },
+                            libraryPath: store.libraryPath,
+                            shuffle: true,
+                            label: "All Blends"
+                        )
+                    }
+
+                    OrpheusHeaderIconButton(
                         systemImage: "plus",
                         helpText: "Combine two or more local playlists into a blend",
                         isDisabled: store.standardPlaylists.count < 2 || store.activeProgress != nil,
@@ -236,6 +284,19 @@ struct LibraryView: View {
                         showingBlendSheet = true
                     }
                 } else {
+                    OrpheusHeaderIconButton(
+                        systemImage: "shuffle",
+                        helpText: "Smart shuffle all downloaded library tracks",
+                        isDisabled: basePlaylists.allSatisfy { $0.downloadedCount == 0 }
+                    ) {
+                        store.player.playPlaylists(
+                            basePlaylists.filter { $0.downloadedCount > 0 },
+                            libraryPath: store.libraryPath,
+                            shuffle: true,
+                            label: "Library Mix"
+                        )
+                    }
+
                     OrpheusHeaderIconButton(
                         systemImage: "scissors",
                         helpText: "Scan & remove duplicate tracks locally and on YouTube Music",
@@ -293,6 +354,8 @@ struct LibraryView: View {
                                 upstreamCount: store.upstreamCount(for: playlist.name),
                                 isSelected: selectedPlaylistNames.contains(playlist.name),
                                 selectionActive: !selectedPlaylistNames.isEmpty,
+                                isActivePlayback: store.player.sourceLabel == playlist.name && store.player.currentTrack != nil,
+                                isPlayingNow: store.player.sourceLabel == playlist.name && store.player.isPlaying,
                                 onToggleSelect: {
                                     if selectedPlaylistNames.contains(playlist.name) {
                                         selectedPlaylistNames.remove(playlist.name)
@@ -303,6 +366,12 @@ struct LibraryView: View {
                                 onOpen: {
                                     searchText = ""
                                     openedPlaylistName = playlist.name
+                                },
+                                onPlay: {
+                                    store.player.playPlaylist(playlist, libraryPath: store.libraryPath, shuffle: false)
+                                },
+                                onShuffle: {
+                                    store.player.playPlaylist(playlist, libraryPath: store.libraryPath, shuffle: true)
                                 },
                                 onSyncPlaylist: {
                                     Task { await store.runSync(all: false, titles: [playlist.name]) }
@@ -392,8 +461,12 @@ private struct PlaylistTileCard: View {
     let upstreamCount: Int?
     let isSelected: Bool
     let selectionActive: Bool
+    let isActivePlayback: Bool
+    let isPlayingNow: Bool
     let onToggleSelect: () -> Void
     let onOpen: () -> Void
+    let onPlay: () -> Void
+    let onShuffle: () -> Void
     let onSyncPlaylist: () -> Void
     let onUpdateBlend: () -> Void
     let onDeduplicate: () -> Void
@@ -461,6 +534,34 @@ private struct PlaylistTileCard: View {
                 }
                 .buttonStyle(.plain)
 
+                if playlist.downloadedCount > 0 && (isHovered || isActivePlayback) {
+                    HStack(spacing: 6) {
+                        Button(action: onShuffle) {
+                            Image(systemName: "shuffle")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 28, height: 28)
+                                .background(.ultraThinMaterial, in: Circle())
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.20), lineWidth: 0.75))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Smart Shuffle '\(playlist.name)'")
+
+                        Button(action: onPlay) {
+                            Image(systemName: isPlayingNow ? "waveform" : "play.fill")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(Color(red: 0.03, green: 0.08, blue: 0.10))
+                                .frame(width: 30, height: 30)
+                                .background(OrpheusTheme.brandGradient, in: Circle())
+                                .shadow(color: OrpheusTheme.cyan.opacity(0.35), radius: 6, y: 2)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Play '\(playlist.name)'")
+                    }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                }
+
                 if isSelected || selectionActive || isHovered {
                     Button(action: onToggleSelect) {
                         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -505,6 +606,11 @@ private struct PlaylistTileCard: View {
         }
         .contextMenu {
             Button("Open Playlist") { onOpen() }
+            if playlist.downloadedCount > 0 {
+                Button("Play Playlist") { onPlay() }
+                Button("Smart Shuffle Playlist") { onShuffle() }
+            }
+            Divider()
             Button(isSelected ? "Deselect" : "Select") { onToggleSelect() }
             if playlist.is_blend {
                 Button("Update Blend") { onUpdateBlend() }
@@ -576,6 +682,34 @@ private struct PlaylistDetailView: View {
 
                 Spacer()
 
+                HStack(spacing: 8) {
+                    Button {
+                        store.player.playPlaylist(playlist, libraryPath: store.libraryPath, shuffle: false)
+                    } label: {
+                        Label("Play", systemImage: "play.fill")
+                    }
+                    .buttonStyle(OrpheusPrimaryButtonStyle())
+                    .disabled(playlist.downloadedCount == 0)
+                    .help(
+                        playlist.downloadedCount == 0
+                            ? "No downloaded tracks in '\(playlist.name)' yet"
+                            : "Play '\(playlist.name)'"
+                    )
+
+                    Button {
+                        store.player.playPlaylist(playlist, libraryPath: store.libraryPath, shuffle: true)
+                    } label: {
+                        Label("Shuffle", systemImage: "shuffle")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(playlist.downloadedCount == 0)
+                    .help(
+                        playlist.downloadedCount == 0
+                            ? "No downloaded tracks in '\(playlist.name)' yet"
+                            : "Smart Shuffle '\(playlist.name)' (artist-balanced)"
+                    )
+                }
+
                 if playlist.is_blend {
                     Button {
                         Task { await store.updateBlend(name: playlist.name) }
@@ -599,7 +733,7 @@ private struct PlaylistDetailView: View {
                     } label: {
                         Label("Download", systemImage: "arrow.down.circle")
                     }
-                    .buttonStyle(OrpheusPrimaryButtonStyle())
+                    .buttonStyle(.bordered)
                     .disabled(store.activeProgress != nil)
                     .help("Download & sync '\(playlist.name)' from YouTube Music")
                 }
@@ -627,14 +761,43 @@ private struct PlaylistDetailView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(filteredIndexedTracks, id: \.offset) { _, track in
+                    let isPlayingThisTrack = track.videoId != nil && store.player.currentTrack?.videoId == track.videoId
                     HStack(spacing: 12) {
-                        TrackThumbnailView(
-                            videoId: track.videoId,
-                            libraryPath: store.libraryPath
-                        )
+                        Button {
+                            if isPlayingThisTrack {
+                                store.player.togglePlayPause()
+                            } else {
+                                store.player.playPlaylist(
+                                    playlist,
+                                    libraryPath: store.libraryPath,
+                                    startingAtVideoId: track.videoId,
+                                    shuffle: false
+                                )
+                            }
+                        } label: {
+                            ZStack {
+                                TrackThumbnailView(
+                                    videoId: track.videoId,
+                                    libraryPath: store.libraryPath
+                                )
+                                if isPlayingThisTrack {
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(Color.black.opacity(0.55))
+                                        .frame(width: 34, height: 34)
+                                    Image(systemName: store.player.isPlaying ? "waveform" : "play.fill")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundStyle(OrpheusTheme.brandGradient)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!track.isSynced)
+                        .help(track.isSynced ? (isPlayingThisTrack ? "Play/Pause" : "Play from here") : "Not downloaded locally")
+
                         VStack(alignment: .leading, spacing: 2) {
                             Text(track.displayTitle)
-                                .font(.body)
+                                .font(.body.weight(isPlayingThisTrack ? .semibold : .regular))
+                                .foregroundStyle(isPlayingThisTrack ? AnyShapeStyle(OrpheusTheme.brandGradient) : AnyShapeStyle(.primary))
                                 .lineLimit(1)
                             if let vid = track.videoId {
                                 Text(vid)
@@ -657,7 +820,42 @@ private struct PlaylistDetailView: View {
                             .frame(minWidth: 42, alignment: .trailing)
                     }
                     .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) {
+                        guard track.isSynced else { return }
+                        store.player.playPlaylist(
+                            playlist,
+                            libraryPath: store.libraryPath,
+                            startingAtVideoId: track.videoId,
+                            shuffle: false
+                        )
+                    }
                     .contextMenu {
+                        if track.isSynced {
+                            Button("Play Now") {
+                                store.player.playPlaylist(
+                                    playlist,
+                                    libraryPath: store.libraryPath,
+                                    startingAtVideoId: track.videoId,
+                                    shuffle: false
+                                )
+                            }
+                            Button("Play Next") {
+                                store.player.playNext(
+                                    track: track,
+                                    playlistName: playlist.name,
+                                    libraryPath: store.libraryPath
+                                )
+                            }
+                            Button("Add to Queue") {
+                                store.player.enqueue(
+                                    track: track,
+                                    playlistName: playlist.name,
+                                    libraryPath: store.libraryPath
+                                )
+                            }
+                            Divider()
+                        }
                         if let vid = track.videoId {
                             let fileURL = URL(fileURLWithPath: store.libraryPath)
                                 .appendingPathComponent("\(vid).mp3")

@@ -31,6 +31,60 @@ struct OrpheusApp: App {
                 }
                 .keyboardShortcut("r", modifiers: .command)
             }
+
+            CommandMenu("Playback") {
+                Button(store.player.isPlaying ? "Pause" : "Play") {
+                    store.player.togglePlayPause()
+                }
+                .keyboardShortcut("\\", modifiers: .command)
+                .disabled(store.player.queue.isEmpty)
+
+                Button("Next Track") {
+                    store.player.nextTrack()
+                }
+                .keyboardShortcut("]", modifiers: .command)
+                .disabled(store.player.queue.isEmpty)
+
+                Button("Previous Track") {
+                    store.player.previousTrack()
+                }
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(store.player.queue.isEmpty)
+
+                Divider()
+
+                Button(store.player.isShuffleEnabled ? "Disable Smart Shuffle" : "Enable Smart Shuffle") {
+                    store.player.toggleShuffle()
+                }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+
+                Button("Reshuffle Up Next") {
+                    store.player.reshuffleUpNext()
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(store.player.queue.count < 2)
+
+                Button("Shuffle All Downloaded") {
+                    let playable = store.playlists.filter { $0.downloadedCount > 0 }
+                    store.player.playPlaylists(
+                        playable,
+                        libraryPath: store.libraryPath,
+                        shuffle: true,
+                        label: "All Playlists (\(playable.count))"
+                    )
+                }
+                .disabled(store.playlists.allSatisfy { $0.downloadedCount == 0 })
+
+                Divider()
+
+                Button(store.player.showingNowPlaying ? "Minimize Now Playing" : "Show Now Playing") {
+                    withAnimation(.snappy(duration: 0.22)) {
+                        store.player.showingNowPlaying.toggle()
+                    }
+                }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .disabled(store.player.currentTrack == nil)
+            }
         }
 
         Settings {

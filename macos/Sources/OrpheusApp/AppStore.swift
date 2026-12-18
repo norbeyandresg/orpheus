@@ -24,6 +24,7 @@ final class AppStore {
     var statusMessage: String = "Ready"
     var errorMessage: String?
     var isLoading: Bool = false
+    let player = AudioPlayer()
     private var didScheduleAutoUpdate = false
     private var didFetchUpstreamInitial = false
     private var transferMonitorTask: Task<Void, Never>?
