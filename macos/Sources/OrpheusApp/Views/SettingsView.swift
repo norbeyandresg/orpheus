@@ -150,6 +150,10 @@ private struct EnvFieldRow: View {
 private struct IntegrationsSettingsTab: View {
     @Bindable var store: AppStore
     @State private var drafts: [String: String] = [:]
+    @State private var tokenDraft: String = ""
+    @State private var didSeedToken = false
+    @State private var verifyingToken = false
+    @State private var tokenCheckMessage: String = ""
     @State private var showingHeaderSheet = false
 
     private var fields: [ConfigField] {
@@ -158,13 +162,87 @@ private struct IntegrationsSettingsTab: View {
         }
     }
 
+    private var tokenField: ConfigField? {
+        store.config.first(where: { $0.key == "LISTENBRAINZ_TOKEN" })
+    }
+
+    private var scrobbleField: ConfigField? {
+        store.config.first(where: { $0.key == "LISTENBRAINZ_SCROBBLE" })
+    }
+
     private var authBrowserName: String {
         store.config.first(where: { $0.key == "AUTH_BROWSER" })?.value ?? "brave"
     }
 
     var body: some View {
         Form {
-            Section("ListenBrainz & Browser Session") {
+            Section("ListenBrainz Scrobbling & Discovery") {
+                if let tokenField {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(tokenField.label)
+                                .font(.body)
+                            Text(tokenField.desc)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        SecureField("Paste user token", text: $tokenDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 220)
+                            .onSubmit {
+                                Task { await saveAndVerifyToken() }
+                            }
+                        Button("Save") {
+                            Task { await saveAndVerifyToken() }
+                        }
+                        .disabled(tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines) == tokenField.value.trimmingCharacters(in: .whitespacesAndNewlines))
+                    }
+                    HStack(spacing: 10) {
+                        let statusDisplay = tokenCheckMessage.isEmpty ? store.player.scrobbler.statusText : tokenCheckMessage
+                        Text(statusDisplay.isEmpty ? "Submit your user token to scrobble plays" : statusDisplay)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if store.player.scrobbler.pendingCount > 0 {
+                            Button("Flush \(store.player.scrobbler.pendingCount) Pending") {
+                                Task { await store.player.scrobbler.flushPending() }
+                            }
+                            .controlSize(.small)
+                        }
+                        Button(verifyingToken ? "Verifying…" : "Verify Token") {
+                            Task {
+                                verifyingToken = true
+                                let res = await store.player.scrobbler.verifyToken(
+                                    tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                        ? tokenField.value
+                                        : tokenDraft
+                                )
+                                tokenCheckMessage = res.message
+                                verifyingToken = false
+                            }
+                        }
+                        .controlSize(.small)
+                        .disabled(verifyingToken)
+                        if let settingsURL = URL(string: "https://listenbrainz.org/settings/") {
+                            Link("Get Token", destination: settingsURL)
+                                .font(.caption)
+                        }
+                    }
+                }
+
+                if let scrobbleField {
+                    Toggle(
+                        "Scrobble local playback to ListenBrainz",
+                        isOn: Binding(
+                            get: { !["0", "false", "no", "off"].contains(scrobbleField.value.lowercased()) },
+                            set: { on in
+                                Task { await store.setConfigValue(key: scrobbleField.key, value: on ? "true" : "false") }
+                            }
+                        )
+                    )
+                }
+
                 ForEach(fields) { field in
                     EnvFieldRow(
                         field: field,
@@ -209,9 +287,34 @@ private struct IntegrationsSettingsTab: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear {
+            if !didSeedToken {
+                didSeedToken = true
+                tokenDraft = tokenField?.value ?? ""
+            }
+        }
+        .onChange(of: tokenField?.value ?? "") { _, newVal in
+            if tokenDraft.isEmpty && !newVal.isEmpty {
+                tokenDraft = newVal
+            }
+        }
         .sheet(isPresented: $showingHeaderSheet) {
             BrowserHeadersSheet(store: store)
         }
+    }
+
+    private func saveAndVerifyToken() async {
+        let clean = tokenDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        tokenDraft = clean
+        await store.setConfigValue(key: "LISTENBRAINZ_TOKEN", value: clean)
+        guard !clean.isEmpty else {
+            tokenCheckMessage = "Cleared ListenBrainz token"
+            return
+        }
+        verifyingToken = true
+        let res = await store.player.scrobbler.verifyToken(clean)
+        tokenCheckMessage = res.message
+        verifyingToken = false
     }
 }
 

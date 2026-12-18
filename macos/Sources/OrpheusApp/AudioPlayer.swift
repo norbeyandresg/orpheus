@@ -34,6 +34,9 @@ final class AudioPlayer {
     var showingNowPlaying: Bool = false
     var onRequestDefaultPlayback: (() -> Void)?
 
+    let scrobbler = ListenBrainzScrobbler()
+    private(set) var currentTrackScrobbled: Bool = false
+
     private let player = AVPlayer()
     private var timeObserverToken: Any?
     private var endObserver: NSObjectProtocol?
@@ -41,6 +44,10 @@ final class AudioPlayer {
     private var isSeeking = false
     private var activeLibraryPath: String = ""
     private var remoteCommandsConfigured = false
+    private var accumulatedListenSeconds: Double = 0
+    private var lastObservedTime: Double?
+    private var currentTrackStartTimestamp: Int = Int(Date().timeIntervalSince1970)
+    private var sentPlayingNowForCurrent: Bool = false
 
     var currentTrack: QueueTrack? {
         guard let idx = currentIndex, queue.indices.contains(idx) else { return nil }
@@ -180,9 +187,18 @@ final class AudioPlayer {
 
         if !userInitiated && repeatMode == .one, currentIndex != nil {
             seek(to: 0)
+            accumulatedListenSeconds = 0
+            lastObservedTime = 0
+            currentTrackScrobbled = false
+            sentPlayingNowForCurrent = false
+            currentTrackStartTimestamp = Int(Date().timeIntervalSince1970)
             player.play()
             isPlaying = true
             updateNowPlayingInfo()
+            if let track = currentTrack {
+                scrobbler.submitPlayingNow(track: track, durationSeconds: duration)
+                sentPlayingNowForCurrent = true
+            }
             return
         }
 
@@ -338,6 +354,10 @@ final class AudioPlayer {
         sourceLabel = ""
         currentArtwork = nil
         showingNowPlaying = false
+        accumulatedListenSeconds = 0
+        lastObservedTime = nil
+        currentTrackScrobbled = false
+        sentPlayingNowForCurrent = false
         let center = MPNowPlayingInfoCenter.default()
         center.nowPlayingInfo = nil
         center.playbackState = .stopped
@@ -464,6 +484,11 @@ final class AudioPlayer {
         currentTime = 0
         duration = track.durationSeconds
         playerNotice = nil
+        accumulatedListenSeconds = 0
+        lastObservedTime = 0
+        currentTrackScrobbled = false
+        sentPlayingNowForCurrent = false
+        currentTrackStartTimestamp = Int(Date().timeIntervalSince1970)
 
         removeEndObserver()
         let item = AVPlayerItem(url: track.fileURL)
@@ -495,6 +520,10 @@ final class AudioPlayer {
                 duration = loadedDur.seconds
             }
             updateNowPlayingInfo()
+            if isPlaying && !sentPlayingNowForCurrent, let updatedTrack = currentTrack {
+                sentPlayingNowForCurrent = true
+                scrobbler.submitPlayingNow(track: updatedTrack, durationSeconds: duration)
+            }
         }
 
         updateNowPlayingInfo()
@@ -530,12 +559,14 @@ final class AudioPlayer {
             return
         }
         var info: [String: Any] = [
+            MPMediaItemPropertyMediaType: MPMediaType.music.rawValue,
             MPMediaItemPropertyTitle: track.title,
             MPMediaItemPropertyArtist: track.artist.isEmpty ? track.playlistName : track.artist,
             MPMediaItemPropertyAlbumTitle: track.album.isEmpty ? track.playlistName : track.album,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
         ]
         if let art = currentArtwork {
             let box = CachedArtwork(image: art)
@@ -619,15 +650,42 @@ final class AudioPlayer {
                 guard let owner, !owner.isSeeking else { return }
                 let secs = time.seconds
                 if secs.isFinite && secs >= 0 {
+                    if let prev = owner.lastObservedTime,
+                       owner.player.timeControlStatus == .playing {
+                        let delta = secs - prev
+                        if delta > 0 && delta < 1.5 {
+                            owner.accumulatedListenSeconds += delta
+                        }
+                    }
+                    owner.lastObservedTime = secs
                     owner.currentTime = secs
                 }
                 if let itemDur = owner.player.currentItem?.duration,
                    itemDur.isNumeric && itemDur.seconds > 0 {
                     owner.duration = itemDur.seconds
                 }
-                let rateIsPlaying = owner.player.timeControlStatus == .playing
-                if owner.player.currentItem != nil && owner.isPlaying != rateIsPlaying && !owner.isSeeking {
-                    owner.isPlaying = rateIsPlaying
+                // Only sync play/pause from explicit .playing or .paused; ignore .waitingToPlayAtSpecifiedRate
+                // during track load so mediaremoted doesn't flip to Paused/0.0 right as playback starts.
+                let status = owner.player.timeControlStatus
+                if owner.player.currentItem != nil {
+                    if status == .playing && !owner.isPlaying {
+                        owner.isPlaying = true
+                        owner.updateNowPlayingInfo()
+                    } else if status == .paused && owner.isPlaying {
+                        owner.isPlaying = false
+                        owner.updateNowPlayingInfo()
+                    }
+                }
+                if !owner.currentTrackScrobbled,
+                   owner.isPlaying,
+                   let track = owner.currentTrack,
+                   owner.accumulatedListenSeconds >= ListenBrainzScrobbler.scrobbleThreshold(durationSeconds: owner.duration) {
+                    owner.currentTrackScrobbled = true
+                    owner.scrobbler.scrobble(
+                        track: track,
+                        listenedAt: owner.currentTrackStartTimestamp,
+                        durationSeconds: owner.duration
+                    )
                 }
             }
         }

@@ -38,6 +38,22 @@ struct NowPlayingView: View {
                     }
                 },
                 actions: {
+                    if player.currentTrackScrobbled {
+                        Label("Scrobbled", systemImage: "checkmark.circle.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(OrpheusTheme.cyan)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(OrpheusTheme.cyan.opacity(0.14), in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(OrpheusTheme.cyan.opacity(0.32), lineWidth: 0.75)
+                            )
+                            .lineLimit(1)
+                            .fixedSize()
+                            .help("Submitted listen to ListenBrainz")
+                    }
+
                     if player.isShuffleEnabled {
                         Label("Artist-Balanced Shuffle", systemImage: "sparkles")
                             .font(.caption.weight(.semibold))

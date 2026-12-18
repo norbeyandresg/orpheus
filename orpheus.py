@@ -74,6 +74,20 @@ CONFIG_FIELDS: List[Dict[str, str]] = [
         "is_path": False,
     },
     {
+        "key": "LISTENBRAINZ_TOKEN",
+        "label": "ListenBrainz Token",
+        "desc": "User token from listenbrainz.org/settings for scrobbling playback",
+        "default": "",
+        "is_path": False,
+    },
+    {
+        "key": "LISTENBRAINZ_SCROBBLE",
+        "label": "Scrobble to ListenBrainz",
+        "desc": "Submit playing-now and completed tracks to ListenBrainz (true/false)",
+        "default": "true",
+        "is_path": False,
+    },
+    {
         "key": "DISCOVERY_PLAYLIST_NAME",
         "label": "Discovery Playlist",
         "desc": "YouTube Music playlist overwritten by weekly discovery",

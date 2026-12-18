@@ -31,6 +31,7 @@ cp "$SCRIPT_DIR/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
 cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/OrpheusApp"
 cp "$SCRIPT_DIR/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 cp "$SCRIPT_DIR/Resources/logo.png" "$APP_BUNDLE/Contents/Resources/logo.png"
+codesign --force --deep --sign - --identifier com.norbey.orpheus "$APP_BUNDLE"
 touch "$APP_BUNDLE"
 
 TARGET_APP="$APP_BUNDLE"

@@ -76,6 +76,10 @@ final class AppStore {
             Task { await self.refreshState() }
         }
 
+        self.player.scrobbler.onLog = { [weak self] lvl, msg in
+            self?.appendLog(level: lvl, message: msg)
+        }
+
         self.player.onRequestDefaultPlayback = { [weak self] in
             guard let self else { return }
             let playable = self.playlists.filter { $0.downloadedCount > 0 }
@@ -120,6 +124,7 @@ final class AppStore {
             }
             playlists = state.playlists
             config = state.config
+            player.scrobbler.applyConfig(config)
             devices = state.devices
             volumes = state.volumes
             packages = state.packages
@@ -292,6 +297,7 @@ final class AppStore {
         do {
             let resp = try await client.runSingle(["config-set", "--key", key, "--value", value], as: ConfigResp.self)
             config = resp.config
+            player.scrobbler.applyConfig(config)
             statusMessage = "Saved \(key)"
             errorMessage = nil
             await refreshState()
