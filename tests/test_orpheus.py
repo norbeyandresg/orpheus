@@ -558,6 +558,23 @@ class TestOrpheusConfigAndDevices(unittest.TestCase):
         self.assertEqual(opts["cookiesfrombrowser"], ("brave", "Profile 1", None, None))
         self.assertNotIn("cookiefile", opts)
 
+    def test_cleanup_removed_playlists_skips_when_upstream_is_empty(self) -> None:
+        keep_file = os.path.join(self.orp.playlists_path, "Rock Legends.m3u8")
+        with open(keep_file, "w") as f:
+            f.write("#EXTM3U\n")
+
+        self.orp.ytmusic.get_account_info.return_value = {"accountName": "User"}
+        self.orp.ytmusic.get_library_playlists.return_value = []
+        self.orp.cleanup_removed_playlists()
+        self.assertTrue(os.path.exists(keep_file))
+
+        # With a valid non-empty upstream list, stale playlists are still removed.
+        self.orp.ytmusic.get_library_playlists.return_value = [
+            {"playlistId": "PL1", "title": "Other Playlist"}
+        ]
+        self.orp.cleanup_removed_playlists()
+        self.assertFalse(os.path.exists(keep_file))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1786,7 +1786,13 @@ class Orpheus:
         """Removes local .m3u8 files that are no longer in the upstream library."""
         logger.info("Cleaning up removed playlists...")
         try:
+            self.ensure_ytm_auth()
             upstream_playlists = self.get_playlists()
+            if not upstream_playlists:
+                logger.warning(
+                    "Upstream playlist list was empty; skipping local playlist cleanup to protect existing files."
+                )
+                return
             upstream_titles = {
                 self._safe_playlist_filename(p.get("title"))
                 for p in upstream_playlists

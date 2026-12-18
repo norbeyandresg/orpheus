@@ -1,15 +1,22 @@
 import AppKit
 import SwiftUI
 
+private enum LibraryBrowserTab: String, CaseIterable {
+    case local = "Local"
+    case upstream = "YouTube Music"
+}
+
 struct LibraryView: View {
     @Bindable var store: AppStore
     let blendsOnly: Bool
 
+    @State private var browserTab: LibraryBrowserTab = .local
     @State private var openedPlaylistName: String?
     @State private var selectedPlaylistNames: Set<String> = []
+    @State private var selectedUpstreamIDs: Set<String> = []
+    @State private var upstreamLoading = false
     @State private var searchText: String = ""
     @State private var trackFilter: String = ""
-    @State private var showingSyncSheet = false
     @State private var showingBlendSheet = false
     @State private var dedupTarget: DedupTarget?
     @State private var confirmFullSync = false
@@ -54,14 +61,23 @@ struct LibraryView: View {
                         pendingRemoval = (playlist.name, deleteDownloads)
                     }
                 )
+            } else if !blendsOnly && browserTab == .upstream {
+                UpstreamPlaylistsView(
+                    store: store,
+                    searchText: $searchText,
+                    selectedIDs: $selectedUpstreamIDs,
+                    loading: $upstreamLoading,
+                    onSyncStarted: {
+                        withAnimation(.snappy(duration: 0.18)) {
+                            browserTab = .local
+                        }
+                    }
+                )
             } else {
                 playlistGridView
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .sheet(isPresented: $showingSyncSheet) {
-            UpstreamSyncSheet(store: store)
-        }
         .sheet(isPresented: $showingBlendSheet) {
             CreateBlendSheet(store: store)
         }
@@ -115,10 +131,22 @@ struct LibraryView: View {
             }
         }
         .onChange(of: blendsOnly) {
+            browserTab = .local
             openedPlaylistName = nil
             selectedPlaylistNames.removeAll()
+            selectedUpstreamIDs.removeAll()
             searchText = ""
             trackFilter = ""
+        }
+        .onChange(of: browserTab) {
+            selectedPlaylistNames.removeAll()
+            if browserTab == .upstream && store.upstreamPlaylists.isEmpty && !upstreamLoading {
+                upstreamLoading = true
+                Task {
+                    _ = await store.fetchUpstreamPlaylists()
+                    upstreamLoading = false
+                }
+            }
         }
     }
 
@@ -126,7 +154,9 @@ struct LibraryView: View {
         OrpheusPageHeader(
             openedPlaylist?.name ?? (blendsOnly ? "Blends" : "Library"),
             subtitle: openedPlaylist == nil
-                ? "\(basePlaylists.count) " + (blendsOnly ? "blend(s)" : "playlist(s)")
+                ? (!blendsOnly && browserTab == .upstream
+                    ? "\(store.upstreamPlaylists.count) upstream playlist(s)"
+                    : "\(basePlaylists.count) " + (blendsOnly ? "blend(s)" : "playlist(s)"))
                 : nil,
             leading: {
                 if openedPlaylist != nil {
@@ -138,13 +168,40 @@ struct LibraryView: View {
                         trackFilter = ""
                         openedPlaylistName = nil
                     }
+                } else if !blendsOnly {
+                    HStack(spacing: 2) {
+                        ForEach(LibraryBrowserTab.allCases, id: \.self) { tab in
+                            let isActive = browserTab == tab
+                            Button {
+                                withAnimation(.snappy(duration: 0.16)) {
+                                    browserTab = tab
+                                }
+                            } label: {
+                                Text(tab.rawValue)
+                                    .font(.caption.weight(isActive ? .semibold : .medium))
+                                    .foregroundStyle(isActive ? Color(red: 0.03, green: 0.08, blue: 0.10) : .secondary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        isActive
+                                            ? AnyShapeStyle(OrpheusTheme.brandGradient)
+                                            : AnyShapeStyle(Color.clear),
+                                        in: Capsule()
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(3)
+                    .background(Color.white.opacity(0.06), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75))
                 }
             },
             actions: {
                 OrpheusSearchField(
                     text: openedPlaylist == nil ? $searchText : $trackFilter,
                     prompt: openedPlaylist == nil
-                        ? (blendsOnly ? "Filter blends" : "Filter playlists")
+                        ? (blendsOnly ? "Filter blends" : (browserTab == .upstream ? "Filter YouTube Music playlists" : "Filter playlists"))
                         : "Filter tracks"
                 )
 
@@ -153,7 +210,15 @@ struct LibraryView: View {
                     helpText: "Refresh local playlists, upstream counts, and devices (⌘R)",
                     isDisabled: store.isLoading || store.activeProgress != nil
                 ) {
-                    Task { await store.refreshState(includeUpstream: true) }
+                    if !blendsOnly && browserTab == .upstream {
+                        upstreamLoading = true
+                        Task {
+                            _ = await store.fetchUpstreamPlaylists()
+                            upstreamLoading = false
+                        }
+                    } else {
+                        Task { await store.refreshState(includeUpstream: true) }
+                    }
                 }
 
                 if let pl = openedPlaylist {
@@ -283,6 +348,14 @@ struct LibraryView: View {
                     ) {
                         showingBlendSheet = true
                     }
+                } else if !blendsOnly && browserTab == .upstream {
+                    OrpheusHeaderIconButton(
+                        systemImage: "arrow.triangle.2.circlepath.circle",
+                        helpText: "Sync all upstream playlists and update blends",
+                        isDisabled: store.activeProgress != nil
+                    ) {
+                        confirmFullSync = true
+                    }
                 } else {
                     OrpheusHeaderIconButton(
                         systemImage: "shuffle",
@@ -307,10 +380,12 @@ struct LibraryView: View {
 
                     OrpheusHeaderIconButton(
                         systemImage: "arrow.down.circle",
-                        helpText: "Browse YouTube Music playlists to download",
+                        helpText: "Browse YouTube Music playlists to select and download",
                         isDisabled: store.activeProgress != nil
                     ) {
-                        showingSyncSheet = true
+                        withAnimation(.snappy(duration: 0.16)) {
+                            browserTab = .upstream
+                        }
                     }
 
                     OrpheusHeaderIconButton(
@@ -328,15 +403,35 @@ struct LibraryView: View {
     private var playlistGridView: some View {
         Group {
             if basePlaylists.isEmpty {
-                ContentUnavailableView(
-                    blendsOnly ? "No Blends" : "No Playlists",
-                    systemImage: blendsOnly ? "sparkles.rectangle.stack" : "music.note.list",
-                    description: Text(
+                ContentUnavailableView {
+                    Label(blendsOnly ? "No Blends" : "No Playlists", systemImage: blendsOnly ? "sparkles.rectangle.stack" : "music.note.list")
+                } description: {
+                    Text(
                         blendsOnly
                             ? "Combine two or more playlists into a blend."
-                            : "Run Sync Playlists or Full Sync to download from YouTube Music."
+                            : "Browse YouTube Music playlists to pick what to download, or run Full Sync."
                     )
-                )
+                } actions: {
+                    if blendsOnly {
+                        Button("New Blend") { showingBlendSheet = true }
+                            .buttonStyle(OrpheusPrimaryButtonStyle())
+                            .disabled(store.standardPlaylists.count < 2)
+                    } else {
+                        HStack(spacing: 10) {
+                            Button("Browse YouTube Music") {
+                                withAnimation(.snappy(duration: 0.16)) {
+                                    browserTab = .upstream
+                                }
+                            }
+                            .buttonStyle(OrpheusPrimaryButtonStyle())
+
+                            Button("Full Sync") {
+                                confirmFullSync = true
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if filteredPlaylists.isEmpty {
                 ContentUnavailableView.search(text: searchText)
@@ -874,12 +969,12 @@ private struct PlaylistDetailView: View {
     }
 }
 
-private struct UpstreamSyncSheet: View {
+private struct UpstreamPlaylistsView: View {
     @Bindable var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-    @State private var selectedIDs: Set<String> = []
-    @State private var searchText: String = ""
-    @State private var loading = true
+    @Binding var searchText: String
+    @Binding var selectedIDs: Set<String>
+    @Binding var loading: Bool
+    let onSyncStarted: () -> Void
 
     private var filteredUpstream: [UpstreamPlaylist] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -889,9 +984,15 @@ private struct UpstreamSyncSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Select Playlists to Download")
-                    .font(.headline)
+            HStack(spacing: 10) {
+                Text("\(filteredUpstream.count) YouTube Music playlist(s)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if !selectedIDs.isEmpty {
+                    Text("· \(selectedIDs.count) selected")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(OrpheusTheme.cyan)
+                }
                 Spacer()
                 if loading {
                     ProgressView().controlSize(.small)
@@ -900,16 +1001,32 @@ private struct UpstreamSyncSheet: View {
                         selectedIDs = Set(filteredUpstream.compactMap(\.playlistId))
                     }
                     .controlSize(.small)
-                    .help("Select all visible playlists")
+                    .disabled(filteredUpstream.isEmpty)
+                    .help("Select all visible upstream playlists")
+
                     Button("Clear") {
                         selectedIDs.removeAll()
                     }
                     .controlSize(.small)
                     .disabled(selectedIDs.isEmpty)
                     .help("Clear playlist selection")
+
+                    Button {
+                        let ids = Array(selectedIDs)
+                        selectedIDs.removeAll()
+                        onSyncStarted()
+                        Task { await store.runSync(all: false, ids: ids) }
+                    } label: {
+                        Label("Download Selected (\(selectedIDs.count))", systemImage: "arrow.down.circle.fill")
+                    }
+                    .buttonStyle(OrpheusPrimaryButtonStyle())
+                    .controlSize(.small)
+                    .disabled(selectedIDs.isEmpty || store.activeProgress != nil)
+                    .help("Download and sync the selected upstream playlists")
                 }
             }
-            .padding(16)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 10)
             .overlay(alignment: .bottom) { Divider() }
 
             if loading && store.upstreamPlaylists.isEmpty {
@@ -946,104 +1063,84 @@ private struct UpstreamSyncSheet: View {
                     description: Text("No playlists were returned from your YouTube Music library.")
                 )
                 Spacer()
-            } else {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                    TextField("Filter upstream playlists", text: $searchText)
-                        .textFieldStyle(.plain)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .overlay(alignment: .bottom) { Divider() }
-
-                if filteredUpstream.isEmpty {
-                    Spacer()
-                    ContentUnavailableView.search(text: searchText)
-                    Spacer()
-                } else {
-                    ScrollView {
-                        LazyVStack(spacing: 2) {
-                            ForEach(filteredUpstream) { pl in
-                                let pid = pl.playlistId ?? ""
-                                let isSelected = !pid.isEmpty && selectedIDs.contains(pid)
-                                Button {
-                                    guard !pid.isEmpty else { return }
-                                    if isSelected {
-                                        selectedIDs.remove(pid)
-                                    } else {
-                                        selectedIDs.insert(pid)
-                                    }
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                            .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                                        Text(pl.title)
-                                            .foregroundStyle(.primary)
-                                        if pl.ignored {
-                                            Text("ignored by full sync")
-                                                .font(.caption2)
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 2)
-                                                .background(.quaternary, in: Capsule())
-                                        }
-                                        Spacer()
-                                        let localMatch = store.standardPlaylists.first {
-                                            let a = $0.name.lowercased()
-                                            let b = pl.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                                            let bSafe = b.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "\\", with: "_")
-                                            return a == b || a == bSafe
-                                        }
-                                        let rowStatus: PlaylistSyncStatus = localMatch?.syncStatus(upstreamCount: pl.count)
-                                            ?? .notSynced(total: pl.count ?? 0)
-                                        SyncStatusBadge(status: rowStatus, compact: true)
-                                        if let count = pl.count {
-                                            Text("\(count)")
-                                                .font(.caption.monospacedDigit())
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .background(
-                                        isSelected ? Color.accentColor.opacity(0.10) : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    )
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(pid.isEmpty)
-                            }
-                        }
-                        .padding(8)
-                    }
-                }
-            }
-
-            HStack {
-                Text("\(selectedIDs.count) selected")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            } else if filteredUpstream.isEmpty {
                 Spacer()
-                Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                    .help("Close without syncing")
-                Button("Download Selected") {
-                    let ids = Array(selectedIDs)
-                    dismiss()
-                    Task { await store.runSync(all: false, ids: ids) }
+                ContentUnavailableView.search(text: searchText)
+                Spacer()
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        ForEach(filteredUpstream) { pl in
+                            let pid = pl.playlistId ?? ""
+                            let isSelected = !pid.isEmpty && selectedIDs.contains(pid)
+                            let localMatch = store.standardPlaylists.first {
+                                let a = $0.name.lowercased()
+                                let b = pl.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                                let bSafe = b.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "\\", with: "_")
+                                return a == b || a == bSafe
+                            }
+                            let rowStatus: PlaylistSyncStatus = localMatch?.syncStatus(upstreamCount: pl.count)
+                                ?? .notSynced(total: pl.count ?? 0)
+
+                            Button {
+                                guard !pid.isEmpty else { return }
+                                if isSelected {
+                                    selectedIDs.remove(pid)
+                                } else {
+                                    selectedIDs.insert(pid)
+                                }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 16, weight: .semibold))
+                                        .foregroundStyle(isSelected ? AnyShapeStyle(OrpheusTheme.brandGradient) : AnyShapeStyle(Color.secondary))
+                                    Text(pl.title)
+                                        .font(.body.weight(isSelected ? .semibold : .regular))
+                                        .foregroundStyle(.primary)
+                                    if pl.ignored {
+                                        Text("ignored by full sync")
+                                            .font(.caption2)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(.quaternary, in: Capsule())
+                                    }
+                                    Spacer()
+                                    SyncStatusBadge(status: rowStatus, compact: false)
+                                    if let count = pl.count {
+                                        Text("\(count)")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                            .frame(minWidth: 32, alignment: .trailing)
+                                    }
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 9)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(isSelected ? OrpheusTheme.cyan.opacity(0.11) : OrpheusTheme.cardFill)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(isSelected ? OrpheusTheme.cyan.opacity(0.38) : OrpheusTheme.cardBorder, lineWidth: 0.75)
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(pid.isEmpty)
+                        }
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 16)
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(selectedIDs.isEmpty)
-                .help("Download and sync the selected playlists")
             }
-            .padding(16)
-            .overlay(alignment: .top) { Divider() }
         }
-        .frame(width: 500, height: 460)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .task {
-            _ = await store.fetchUpstreamPlaylists()
-            loading = false
+            if store.upstreamPlaylists.isEmpty {
+                loading = true
+                _ = await store.fetchUpstreamPlaylists()
+                loading = false
+            }
         }
     }
 }
