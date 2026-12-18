@@ -17,6 +17,16 @@
 - **Blends & Weekly Discovery:** Mix downloaded playlists into local blends (`blends.json`) and pull ListenBrainz Weekly Exploration playlists into YouTube Music.
 - **Automatic Browser Auth Sync & Package Updates:** Refreshes expiring YouTube Music cookies automatically from your configured browser (`AUTH_BROWSER`, default `brave`) for both `ytmusicapi` and `yt-dlp`, and checks core Python dependencies every 24 hours.
 
+## Screenshots
+
+| Library & Sync Status | Devices, MacDroid & Playlist Translation |
+| :---: | :---: |
+| ![Library](docs/screenshots/library.jpg) | ![Devices](docs/screenshots/devices-blurred.jpg) |
+
+| Blends |
+| :---: |
+| ![Blends](docs/screenshots/blends.jpg) |
+
 ## Setup
 
 Requires Python 3.10+, `ffmpeg`, and Swift 6+ / Xcode Command Line Tools (for the macOS app).
