@@ -47,7 +47,7 @@ struct MiniPlayerBar: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
-                        .frame(minWidth: 110, maxWidth: 210, alignment: .leading)
+                        .frame(minWidth: 70, maxWidth: 180, alignment: .leading)
                     }
                     .contentShape(Rectangle())
                 }
@@ -181,18 +181,21 @@ struct MiniPlayerBar: View {
                     Button {
                         showingQueuePopover.toggle()
                     } label: {
-                        HStack(spacing: 3) {
+                        HStack(spacing: 4) {
                             Image(systemName: "list.bullet")
                                 .font(.system(size: 12, weight: .medium))
                             if !player.upNextTracks.isEmpty {
                                 Text("\(player.upNextTracks.count)")
-                                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                                    .lineLimit(1)
+                                    .fixedSize()
                             }
                         }
                         .foregroundStyle(showingQueuePopover ? OrpheusTheme.cyan : .secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
                         .background(Color.white.opacity(showingQueuePopover ? 0.10 : 0.04), in: Capsule())
+                        .fixedSize()
                     }
                     .buttonStyle(.plain)
                     .help("Show Up Next Queue")

@@ -21,95 +21,104 @@ struct NowPlayingView: View {
     }
 
     var body: some View {
-        ZStack {
+        VStack(spacing: 0) {
+            OrpheusPageHeader(
+                "Now Playing",
+                subtitle: player.sourceLabel.isEmpty
+                    ? "Local Player"
+                    : "Playing from \(player.sourceLabel)",
+                leading: {
+                    OrpheusHeaderIconButton(
+                        systemImage: "chevron.down",
+                        helpText: "Minimize Now Playing stage (⌘⇧N)"
+                    ) {
+                        withAnimation(.snappy(duration: 0.22)) {
+                            player.showingNowPlaying = false
+                        }
+                    }
+                },
+                actions: {
+                    if player.isShuffleEnabled {
+                        Label("Artist-Balanced Shuffle", systemImage: "sparkles")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(OrpheusTheme.emerald)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(OrpheusTheme.emerald.opacity(0.14), in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(OrpheusTheme.emerald.opacity(0.32), lineWidth: 0.75)
+                            )
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+
+                    OrpheusHeaderIconButton(
+                        systemImage: "arrow.triangle.2.circlepath",
+                        helpText: "Reshuffle Up Next while preserving current song",
+                        isDisabled: player.queue.count < 2,
+                        isAccent: player.isShuffleEnabled
+                    ) {
+                        withAnimation(.snappy(duration: 0.2)) {
+                            player.reshuffleUpNext()
+                        }
+                    }
+                }
+            )
+
+            GeometryReader { geo in
+                let queueWidth = min(400.0, max(280.0, geo.size.width * 0.39))
+                let leftAvail = max(240.0, geo.size.width - queueWidth - 72.0)
+                HStack(spacing: 24) {
+                    leftDeckColumn(availableWidth: leftAvail, availableHeight: geo.size.height - 40)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    rightQueueColumn
+                        .frame(width: queueWidth)
+                        .frame(maxHeight: .infinity)
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 16)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
             ambientBackdrop
                 .ignoresSafeArea()
-
-            VStack(spacing: 0) {
-                OrpheusPageHeader(
-                    "Now Playing",
-                    subtitle: player.sourceLabel.isEmpty
-                        ? "Local Player"
-                        : "Playing from \(player.sourceLabel)",
-                    leading: {
-                        OrpheusHeaderIconButton(
-                            systemImage: "chevron.down",
-                            helpText: "Minimize Now Playing stage (⌘⇧N)"
-                        ) {
-                            withAnimation(.snappy(duration: 0.22)) {
-                                player.showingNowPlaying = false
-                            }
-                        }
-                    },
-                    actions: {
-                        if player.isShuffleEnabled {
-                            Label("Artist-Balanced Shuffle", systemImage: "sparkles")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(OrpheusTheme.emerald)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5)
-                                .background(OrpheusTheme.emerald.opacity(0.14), in: Capsule())
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(OrpheusTheme.emerald.opacity(0.32), lineWidth: 0.75)
-                                )
-                        }
-
-                        OrpheusHeaderIconButton(
-                            systemImage: "arrow.triangle.2.circlepath",
-                            helpText: "Reshuffle Up Next while preserving current song",
-                            isDisabled: player.queue.count < 2,
-                            isAccent: player.isShuffleEnabled
-                        ) {
-                            withAnimation(.snappy(duration: 0.2)) {
-                                player.reshuffleUpNext()
-                            }
-                        }
-                    }
-                )
-
-                GeometryReader { geo in
-                    HStack(spacing: 24) {
-                        leftDeckColumn(availableWidth: geo.size.width * 0.48)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                        rightQueueColumn
-                            .frame(width: min(440, max(310, geo.size.width * 0.42)))
-                            .frame(maxHeight: .infinity)
-                    }
-                    .padding(24)
-                }
-            }
         }
     }
 
     private var ambientBackdrop: some View {
-        ZStack {
-            OrpheusTheme.canvasBackground
-            if let art = player.currentArtwork {
-                Image(nsImage: art)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .blur(radius: 90)
-                    .opacity(0.18)
-                    .saturation(1.25)
+        GeometryReader { geo in
+            ZStack {
+                OrpheusTheme.canvasBackground
+                if let art = player.currentArtwork {
+                    Image(nsImage: art)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                        .blur(radius: 90)
+                        .opacity(0.18)
+                        .saturation(1.25)
+                }
+                LinearGradient(
+                    colors: [
+                        OrpheusTheme.obsidian.opacity(0.70),
+                        OrpheusTheme.obsidian.opacity(0.86),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
             }
-            LinearGradient(
-                colors: [
-                    OrpheusTheme.obsidian.opacity(0.70),
-                    OrpheusTheme.obsidian.opacity(0.86),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
         }
     }
 
-    private func leftDeckColumn(availableWidth: CGFloat) -> some View {
-        let artSize = min(280.0, max(180.0, availableWidth * 0.56))
+    private func leftDeckColumn(availableWidth: CGFloat, availableHeight: CGFloat) -> some View {
+        let artSize = min(260.0, max(150.0, min(availableWidth * 0.62, availableHeight * 0.42)))
         let displayElapsed = isDraggingScrubber ? dragSeconds : player.currentTime
 
-        return VStack(spacing: 18) {
+        return VStack(spacing: 16) {
             Spacer(minLength: 4)
 
             TrackArtworkSquare(
@@ -118,31 +127,29 @@ struct NowPlayingView: View {
                 cornerRadius: 20
             )
             .shadow(color: OrpheusTheme.cyan.opacity(player.isPlaying ? 0.22 : 0.08), radius: 28, y: 10)
-            .scaleEffect(player.isPlaying ? 1.0 : 0.96)
-            .animation(.spring(response: 0.35, dampingFraction: 0.78), value: player.isPlaying)
+            .animation(.easeOut(duration: 0.25), value: player.isPlaying)
 
-            if let track = player.currentTrack {
-                VStack(spacing: 4) {
+            VStack(spacing: 4) {
+                if let track = player.currentTrack {
                     Text(track.title)
                         .font(.title2.weight(.bold))
                         .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
 
                     Text(track.artist.isEmpty ? track.playlistName : track.artist)
                         .font(.callout.weight(.medium))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
 
-                    if !track.album.isEmpty || !track.playlistName.isEmpty {
-                        Text(track.album.isEmpty ? track.playlistName : "\(track.album) · \(track.playlistName)")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                    }
+                    Text(track.album.isEmpty ? track.playlistName : "\(track.album) · \(track.playlistName)")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
                 }
-                .frame(maxWidth: 420)
             }
+            .frame(maxWidth: 420)
+            .frame(height: 68, alignment: .top)
 
             // Interactive Scrubber
             VStack(spacing: 4) {
@@ -347,7 +354,7 @@ struct NowPlayingView: View {
 
                 Spacer()
 
-                OrpheusSearchField(text: $queueFilter, prompt: "Filter queue", width: 155)
+                OrpheusSearchField(text: $queueFilter, prompt: "Filter queue", width: 140)
             }
             .padding(14)
             .overlay(alignment: .bottom) { Divider() }
